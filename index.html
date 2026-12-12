@@ -34,12 +34,13 @@ input,select,textarea{font-size:16px;background:var(--soft);border:1px solid var
 .undo{position:absolute;z-index:3;right:max(4vw,16px);top:calc(14px + env(safe-area-inset-top));display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-weight:600;cursor:pointer}
 .top{position:relative}.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:#0b1d13;color:#fff;padding:10px 16px;border-radius:99px;z-index:20;font-size:15px}
 .mapwrap{position:fixed;inset:0;z-index:15;background:#06120c;display:flex;flex-direction:column}.mapwrap[hidden]{display:none}
-.mapbar{padding:calc(8px + env(safe-area-inset-top)) 14px 8px;display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:18px}
+.mapbar .btn{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.35)}.mapbar{padding:calc(8px + env(safe-area-inset-top)) 14px 8px;display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:18px}
 #mapdiv{flex:1;min-height:0;background:#1c2b22}.mapinfo{background:var(--card);padding:12px 14px calc(12px + env(safe-area-inset-bottom));max-height:46vh;overflow:auto}
 .readout{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0 8px}.readout b{font-family:"Barlow Condensed",sans-serif;font-size:30px;line-height:1}
 .maplbl{background:rgba(0,0,0,.65);color:#fff;border:0;border-radius:6px;padding:2px 6px;font:600 13px Barlow,sans-serif;white-space:nowrap}
 .fcb{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:6px;font-size:15px}.fcb b{font-family:"Barlow Condensed",sans-serif;font-size:24px}
 .gp{margin:8px 0 4px;padding:8px 12px;border-left:4px solid var(--flag);background:rgba(255,255,255,.1);border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:2px;font-size:15px;line-height:1.35}.gp b{font-family:'Barlow Condensed',sans-serif;font-size:22px;color:var(--flag)}.gpl{font-size:12px;opacity:.8}
+.slbl{background:rgba(0,0,0,.72);color:#fff;border-radius:6px;padding:2px 6px;font:600 12px Barlow,sans-serif;white-space:nowrap}.snum{width:22px;height:22px;border-radius:50%;background:#fff;color:#0b1d13;border:2px solid #0b1d13;font:700 12px/18px Barlow,sans-serif;text-align:center}
 .big{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-top:6px}
 .big .n{font-size:clamp(84px,26vw,128px);line-height:.85;color:#fff}
 .big .u{font-size:15px;opacity:.85;padding-bottom:8px}
@@ -98,6 +99,7 @@ td input{min-height:40px;padding:6px 4px;width:60px;text-align:right}td input.w{
 </style>
 <div id="app"><div class="top"><h1>Golf caddy</h1><p class="tiny">Loading…</p></div></div>
 <div id="sheet"></div>
+<div id="shotwrap" class="mapwrap" hidden><div class="mapbar"><b id="shottitle">Shot map</b><button class="btn" data-act="closeshot">Done</button></div><div id="shotdiv" style="flex:1;min-height:0;background:#1c2b22;position:relative"></div><div class="mapinfo" id="shotinfo"></div></div>
 <div id="mapwrap" class="mapwrap" hidden><div class="mapbar"><b id="maptitle">Hole map</b><button class="btn" data-act="closemap">Done</button></div><div id="mapdiv"></div><div class="mapinfo" id="mapinfo"></div></div>
 <nav class="tabs" id="tabs">
  <button data-act="tab" data-v="play"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 21V3l10 4-10 4"/><ellipse cx="9" cy="21" rx="6" ry="1.5"/></svg>Play</button>
@@ -322,7 +324,11 @@ function drawMap(){if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);con
  for(const x of hzOf(c,h.n)){dot(x,x.t==='Water'?'#3aa0ff':x.t==='Bunker'?'#f3e2b3':x.t==='OB'?'#ff5a4f':'#9a7b4f',6);lab(x,gpsOn()?`${x.t} ${R(yd(POS,x))}`:x.t)}
  if(gpsOn()){const a=advise(r,h);if(a.club&&a.club.carry){L.circle([POS.lat,POS.lon],{radius:a.club.carry*0.9144,color:'#ffcf33',weight:2,fill:false,interactive:false}).addTo(MLAYER);L.circle([POS.lat,POS.lon],{radius:a.club.total*0.9144,color:'#ffcf33',weight:1,dashArray:'5 6',fill:false,interactive:false}).addTo(MLAYER)}
   dot(POS,'#2f7bff',8)}
- if(TGT){dot(TGT,'#ff4fd8',7);const line=[];if(gpsOn())line.push([POS.lat,POS.lon]);line.push([TGT.lat,TGT.lon]);if(g)line.push([g.lat,g.lon]);if(line.length>1)L.polyline(line,{color:'#fff',weight:2,interactive:false}).addTo(MLAYER)}}
+ if(h.aim){dot(h.aim,'#ff4fd8',8);lab(h.aim,'Target')}
+ if(TGT){dot(TGT,'#ff4fd8',7);const line=[];const fr=shotFrom(r,h);if(fr)line.push([fr.lat,fr.lon]);line.push([TGT.lat,TGT.lon]);if(g)line.push([g.lat,g.lon]);if(line.length>1)L.polyline(line,{color:'#fff',weight:2,interactive:false}).addTo(MLAYER)}}
+function shotFrom(r,h){if(gpsOn())return POS;const c=courseOf(r);const t=c&&c.teePos&&c.teePos[h.n];if(t&&!h.shots.length)return t;return null}
+function toTarget(r,h,t){const from=shotFrom(r,h);if(!from||!t)return null;const cl=clubs();if(!cl.length)return null;const d=R(yd(from,t));const p=plays(d,r,h);
+ const club=fit(cl,p.yds,'total');const g=greenOf(r,h);const left=g?R(yd(t,g)):null;return{d,p:p.yds,club,left,leftClub:left!=null&&left>15?fit(cl,left):null}}
 function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);if(!c)return;c.greens=c.greens||{};
  if(MMODE==='target'){TGT=p}
  else if(MMODE==='green'){c.greens[h.n]={...(c.greens[h.n]||{}),lat:p.lat,lon:p.lon,src:'you'};changed('c_'+c.id);MMODE='target'}
@@ -330,13 +336,13 @@ function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r
  else if(MMODE==='hazard'){c.hazards=c.hazards||{};(c.hazards[h.n]=c.hazards[h.n]||[]).push({t:HZPICK,lat:p.lat,lon:p.lon});changed('c_'+c.id);MMODE='target'}
  drawMap();mapInfo()}
 function mapInfo(){const r=cur();const el=$('#mapinfo');if(!r||!el)return;const h=hole(r);const g=greenOf(r,h);const c=courseOf(r);
- let ro='';if(TGT){const a=gpsOn()?R(yd(POS,TGT)):null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>`}
+ let ro='';if(TGT){const tt=toTarget(r,h,TGT);const a=tt?tt.d:null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>${tt?`<p style="margin:0 0 8px">To that spot plays <b class="num" style="font-size:20px">${tt.p}</b> → <b>${esc(tt.club.name)}</b> (${esc(CD(tt.club))})${tt.left!=null?` · leaves ${tt.left}${tt.leftClub?' = '+esc(tt.leftClub.name):''}`:''}</p><button class="btn pri" data-act="aimhere">Aim here — use this club</button>`:''}`}
  const modes=[['target','Measure'],['green','Green center'],['front','Front'],['back','Back'],['hazard','Hazard']];
- el.innerHTML=`${!NATIVE?'<p class="note" style="margin-top:0">Satellite imagery and course features load in the iPhone app — the preview inside Claude blocks them.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
-  ${ro||`<p class="note" style="margin-top:0">${MMODE==='target'?'Tap the map to measure to any spot.':'Tap the map where it is.'}</p>`}
+ el.innerHTML=`${IN_CLAUDE?'<p class="note" style="margin-top:0">Satellite imagery loads in the app on your phone — the preview inside Claude blocks it.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
+  ${ro||`<p class="note" style="margin-top:0">${MMODE==='target'?'Tap where you want the ball to finish — I’ll give you the yardage and the club.':'Tap the map where it is.'}</p>`}
   <div class="lbl">Tap mode</div><div class="chips">${modes.map(([v,l])=>`<button class="chip ${MMODE===v?'on':''}" data-act="mmode" data-v="${v}">${l}</button>`).join('')}</div>
   ${MMODE==='hazard'?`<div class="chips sec">${HZ.map(t=>`<button class="chip ${HZPICK===t?'on':''}" data-act="hzpick" data-v="${t}">${t}</button>`).join('')}</div>`:''}
-  <div class="row sec">${NATIVE?`<button class="btn dk" data-act="osm">${c&&c.osm?'Reload':'Load'} course features</button>`:''}${hzOf(c,h.n).length?'<button class="btn del" data-act="clearhz">Clear hazards</button>':''}${g?'<button class="btn del" data-act="cleargreen">Clear green</button>':''}<button class="btn" data-act="refit">Recenter</button></div>`}
+  <div class="row sec">${!IN_CLAUDE?`<button class="btn dk" data-act="osm">${c&&c.osm?'Reload':'Load'} course features</button>`:''}${hzOf(c,h.n).length?'<button class="btn del" data-act="clearhz">Clear hazards</button>':''}${g?'<button class="btn del" data-act="cleargreen">Clear green</button>':''}<button class="btn" data-act="refit">Recenter</button></div>`}
 async function loadOSM(){const r=cur();if(!r)return;const c=courseOf(r);const g=greenOf(r,hole(r));const ctr=gpsOn()?POS:g||(c.osm&&c.osm.center&&{lat:c.osm.center[0],lon:c.osm.center[1]});
  if(!ctr){MAPMSG='Stand on the course (GPS on) to load its features.';mapInfo();return}
  MAPMSG='Loading course features…';mapInfo();
@@ -372,6 +378,44 @@ function histNote(hh){if(!hh)return '';const bits=[`avg ${hh.avg.toFixed(1)} (${
  if(hh.fe)bits.push(`fairway ${hh.fir}/${hh.fe}`);bits.push(`green ${hh.gir}/${hh.k}`);
  const tm=hh.tee.right>hh.tee.left?['right',hh.tee.right]:['left',hh.tee.left];if(tm[1]>=2)bits.push(`${hh.par===3?'missed':'tee shot missed'} ${tm[0]} ${tm[1]}×`);
  const am=Object.entries(hh.app).sort((a,b)=>b[1]-a[1])[0];if(am&&am[1]>=2)bits.push(`approaches ${am[0]} ${am[1]}×`);return bits.join(' · ')}
+
+/* ---------- shot maps ---------- */
+let SMAP=null,SLAYER=null,SR=null,SI=0;
+const LIECOL={fairway:'#ffffff',green:'#7dff9e',fringe:'#b8f5c8',rough:'#ffcf33',bunker:'#f3e2b3',pen:'#ff5a4f',ob:'#ff5a4f',holed:'#7dff9e'};
+const hasGPS=h=>h.shots.some(s2=>s2.start&&s2.end);
+function shotList(h){return `<ul class="list">${h.shots.map((s2,i)=>`<li><span>${i+1}. ${esc(s2.club||'Shot')}${s2.feel?' · '+esc(s2.feel):''}${[s2.ls,s2.lr].filter(Boolean).length?' · '+[s2.ls,s2.lr].filter(Boolean).join('-'):''}</span><span class="num">${s2.dist!=null?s2.dist+' yds':''} ${s2.endLie?esc(LIE[s2.endLie]||''):''}</span></li>`).join('')}${h.putts?`<li><span>${h.putts} putt${h.putts>1?'s':''}${h.puttFt!=null?' · first from '+h.puttFt+' ft':''}</span><span></span></li>`:''}</ul>`}
+function schematic(h){const W=300,H=440,top=40,bot=400,cx=150;const y=+h.yards||1;let trav=0,lat=0;const pts=[[cx,bot]];
+ for(const s2 of h.shots){if(s2.endLie==='ob'||s2.endLie==='pen'){}const d=s2.dist!=null?s2.dist:0;trav=Math.min(y,trav+d);lat=s2.lr==='left'?-45:s2.lr==='right'?45:s2.endLie==='rough'?(lat||30):0;if(s2.endLie==='green'||s2.endLie==='holed'||s2.endLie==='fringe')lat=0;
+  const ly=s2.ls==='long'?-14:s2.ls==='short'?14:0;pts.push([cx+lat,bot-(bot-top)*(trav/y)+ly])}
+ const gy=top;const seg=pts.slice(1).map((p,i)=>{const a=pts[i];const s2=h.shots[i];const col=LIECOL[s2.endLie]||'#ffffff';const mx=(a[0]+p[0])/2,my=(a[1]+p[1])/2;
+  return `<line x1="${a[0]}" y1="${a[1]}" x2="${p[0]}" y2="${p[1]}" stroke="${col}" stroke-width="3"/><text x="${mx+8}" y="${my}" fill="#fff" font-size="12" font-family="Barlow,sans-serif" stroke="#0b1d13" stroke-width="3" paint-order="stroke">${esc((s2.club||'Shot')+(s2.dist!=null?' '+s2.dist:''))}</text>`}).join('');
+ const last=pts[pts.length-1];
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:420px;display:block;margin:0 auto" aria-label="Shot diagram">
+  <rect width="${W}" height="${H}" fill="#1d5a36" rx="14"/><path d="M${cx-38} ${bot+20} C${cx-70} 300 ${cx-50} 150 ${cx-40} ${top+30} L${cx+40} ${top+30} C${cx+50} 150 ${cx+70} 300 ${cx+38} ${bot+20}Z" fill="#2c8a5a"/>
+  <ellipse cx="${cx}" cy="${gy}" rx="34" ry="22" fill="#6fd09a"/><line x1="${cx}" y1="${gy}" x2="${cx}" y2="${gy-26}" stroke="#fff" stroke-width="2"/><path d="M${cx} ${gy-26} l14 5 -14 5z" fill="#ffcf33"/>
+  <rect x="${cx-10}" y="${bot+4}" width="20" height="10" rx="2" fill="#0a3523"/>
+  ${seg}${h.putts&&h.shots.length?`<line x1="${last[0]}" y1="${last[1]}" x2="${cx}" y2="${gy}" stroke="#7dff9e" stroke-width="2" stroke-dasharray="4 4"/>`:''}
+  ${pts.slice(0,-1).map((p,i)=>`<circle cx="${p[0]}" cy="${p[1]}" r="10" fill="#fff" stroke="#0b1d13" stroke-width="2"/><text x="${p[0]}" y="${p[1]+4}" text-anchor="middle" font-size="11" font-weight="700" fill="#0b1d13" font-family="Barlow,sans-serif">${i+1}</text>`).join('')}
+  ${h.shots.length?`<circle cx="${last[0]}" cy="${last[1]}" r="5" fill="#fff"/>`:''}
+ </svg><p class="note" style="text-align:center">Drawn from yardages and your miss notes — turn on GPS for the real satellite view.</p>`}
+async function openShotMap(rid,idx){const r=S.rounds.find(x=>x.id===rid);if(!r)return;SR=r;SI=idx!=null?idx:Math.max(0,r.holes.findIndex(h=>h.done));sheet(null);$('#shotwrap').hidden=false;drawShot()}
+async function drawShot(){const r=SR;const h=r.holes[SI];const c=S.courses.find(x=>x.id===r.courseId);const box=$('#shotdiv');
+ $('#shottitle').textContent=`Hole ${h.n} · par ${h.par}${h.done?' · '+h.score+(h.score<h.par?' (birdie)':h.score===h.par?' (par)':h.score===h.par+1?' (bogey)':''):''}`;
+ $('#shotinfo').innerHTML=`<div class="chips" style="margin-bottom:8px">${r.holes.map((x,i)=>`<button class="chip ${i===SI?'on':''}" data-act="shothole" data-v="${i}">${x.n}${x.done?'':'·'}</button>`).join('')}</div>${h.shots.length||h.putts?shotList(h):'<p class="note">No shots logged on this hole.</p>'}`;
+ const useMap=!IN_CLAUDE&&hasGPS(h);
+ if(!useMap){if(SMAP){SMAP.remove();SMAP=null}box.innerHTML=`<div style="position:absolute;inset:0;overflow:auto;padding:12px">${schematic(h)}</div>`;return}
+ if(!SMAP){box.innerHTML='';try{await loadLeaflet()}catch(e){box.innerHTML='<p class="note" style="padding:16px;color:#fff">Map needs a data connection.</p>';return}
+  SMAP=L.map(box,{zoomControl:false,attributionControl:true,maxZoom:20});L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:19,attribution:'Imagery © Esri'}).addTo(SMAP);SLAYER=L.layerGroup().addTo(SMAP)}
+ SLAYER.clearLayers();const pts=[];const g=c&&c.greens&&c.greens[h.n];
+ const lbl=(p,t,cls)=>L.marker(p,{interactive:false,icon:L.divIcon({className:'',html:`<span class="${cls}">${esc(t)}</span>`,iconSize:null,iconAnchor:cls==='snum'?[11,11]:[-10,8]})}).addTo(SLAYER);
+ h.shots.forEach((s2,i)=>{if(!s2.start)return;const a=[s2.start.lat,s2.start.lon];pts.push(a);if(s2.end){const b=[s2.end.lat,s2.end.lon];pts.push(b);
+  L.polyline([a,b],{color:LIECOL[s2.endLie]||'#fff',weight:4,opacity:.95,interactive:false}).addTo(SLAYER);lbl([(a[0]+b[0])/2,(a[1]+b[1])/2],`${s2.club||'Shot'}${s2.dist!=null?' '+s2.dist+'y':''}`,'slbl')}
+  lbl(a,String(i+1),'snum')});
+ const lastS=[...h.shots].reverse().find(s2=>s2.end);
+ if(lastS){const e=[lastS.end.lat,lastS.end.lon];L.circleMarker(e,{radius:5,color:'#0b1d13',weight:2,fillColor:'#fff',fillOpacity:1,interactive:false}).addTo(SLAYER);
+  if(g&&h.putts){const gp=[g.lat,g.lon];pts.push(gp);L.polyline([e,gp],{color:'#7dff9e',weight:3,dashArray:'5 6',interactive:false}).addTo(SLAYER);lbl(gp,`${h.putts} putt${h.putts>1?'s':''}`,'slbl')}}
+ if(g){L.circleMarker([g.lat,g.lon],{radius:6,color:'#fff',weight:2,fillColor:'#ffcf33',fillOpacity:1,interactive:false}).addTo(SLAYER);pts.push([g.lat,g.lon])}
+ setTimeout(()=>{SMAP.invalidateSize();if(pts.length>1)SMAP.fitBounds(pts,{padding:[40,40],maxZoom:19});else if(pts.length)SMAP.setView(pts[0],18)},50)}
 
 /* ---------- caddy brain ---------- */
 const planOf=(c,n)=>(c&&c.plans&&c.plans[n])||{};
@@ -431,8 +475,9 @@ function advise(r,h){
  if(!cl.length){out.why='Add your clubs in the Bag tab.';return out}
  const long=cl[0],short=cl[cl.length-1];const P=p.yds;
  const plan=planOf(courseOf(r),h.n);out.trouble=plan.trouble||'';const pc=first&&plan.club&&cl.find(c=>c.name===plan.club);
- const gp=!pc&&first&&h.par>=4?holePlan(courseOf(r),h,r.id):null;
- if(pc){out.club=pc;out.why=`Your plan here: ${pc.name} off the tee — ${CD(pc)}, leaving ~${Math.max(0,P-pc.total)} in.`}
+ const gp=!pc&&first&&h.par>=4?holePlan(courseOf(r),h,r.id):null;const tt=h.aim?toTarget(r,h,h.aim):null;
+ if(tt){out.club=tt.club;out.target=true;out.why=`To your target: ${tt.d} yds, plays ${tt.p} — ${tt.club.name}: ${CD(tt.club)}.${tt.left!=null?` Leaves ~${tt.left}${tt.leftClub?' = '+tt.leftClub.name:''}.`:''}`}
+ else if(pc){out.club=pc;out.why=`Your plan here: ${pc.name} off the tee — ${CD(pc)}, leaving ~${Math.max(0,P-pc.total)} in.`}
  else if(gp&&gp.teeClub){out.club=gp.teeClub;out.why=`Game plan: ${gp.tee} — ${CD(gp.teeClub)}.`}
  else if(first&&h.par>=4&&P>=long.total-5){out.club=long;out.why=`Tee shot — ${long.name}: ${CD(long)}, leaving roughly ${Math.max(0,P-long.total)} in.`}
  else if(!first&&P>long.total+15){const w=cl.reduce((a,c)=>Math.abs(c.carry-100)<Math.abs(a.carry-100)?c:a,cl[0]);const c=fit(cl,P-w.carry,'total');out.club=c;out.why=`Can’t reach. Lay up with ${c.name} — ${CD(c)} — to leave ~${Math.max(0,P-c.total)}, a full ${w.name}.`}
@@ -502,7 +547,7 @@ function playView(){
   <section class="card rec"><div class="lbl">Caddy says</div>
    <div class="row" style="justify-content:space-between"><span class="club num">${a.club?esc(a.club.name):'—'}</span>
     <span class="row">${TTS?`<button class="btn" data-act="hear">Hear it</button>`:''}${SAMPLE?`<button class="btn dk" data-act="chat">Talk through it</button>`:''}</span></div>
-   <p class="note">${esc(a.why)}</p>${a.trouble?`<p class="note"><b>Trouble:</b> ${esc(a.trouble)}</p>`:''}<button class="btn lnk" data-act="plan" data-c="${esc(r.courseId)}" data-n="${h.n}">${a.trouble||planOf(courseOf(r),h.n).club?'Edit hole plan':'Add hole plan (tee club, trouble)'}</button>${a.aim?`<p class="note">${esc(a.aim)}</p>`:''}${(()=>{const hn=histNote(holeHist(r.courseId,h.n,r.id));return hn?`<p class="note"><b>Your history here:</b> ${esc(hn)}</p>`:''})()}${a.tend?`<p class="note"><b>${esc(a.tend)}</b></p>`:''}
+   <p class="note">${esc(a.why)}</p>${a.target?'<button class="btn lnk" data-act="clearaim">Clear target</button>':''}${a.trouble?`<p class="note"><b>Trouble:</b> ${esc(a.trouble)}</p>`:''}<button class="btn lnk" data-act="plan" data-c="${esc(r.courseId)}" data-n="${h.n}">${a.trouble||planOf(courseOf(r),h.n).club?'Edit hole plan':'Add hole plan (tee club, trouble)'}</button>${a.aim?`<p class="note">${esc(a.aim)}</p>`:''}${(()=>{const hn=histNote(holeHist(r.courseId,h.n,r.id));return hn?`<p class="note"><b>Your history here:</b> ${esc(hn)}</p>`:''})()}${a.tend?`<p class="note"><b>${esc(a.tend)}</b></p>`:''}
   </section>
   ${walk?`<button class="btn pri wide" data-act="atball">I’m at my ball</button><div class="row" style="justify-content:center"><button class="btn lnk" data-act="cancelshot">Cancel that shot</button></div>`
    :`<button class="btn pri wide" data-act="hit">Log shot ${h.shots.length+1}</button>
@@ -599,6 +644,7 @@ function roundsView(){const r0=cur();const list=S.rounds.filter(r=>r!==r0);
   ${r0?`<section class="card"><h3>In progress</h3><p class="note">${esc(r0.courseName)} · hole ${hole(r0).n}</p><button class="btn pri sec" data-act="tab" data-v="play">Back to the round</button></section>`:''}
   ${list.length?list.map(r=>{const s=stats(r);return `<section class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">${esc(r.courseName)}</h3><span class="lbl">${esc(r.date)} · ${esc(r.tee)} · ${s.n} holes</span></div><span class="num" style="font-size:40px">${s.gross}<span style="font-size:18px"> ${tp(s.toPar)}</span></span></div>
    <div class="grid2 sec"><span>Net <b class="num">${s.net}</b></span><span>Putts <b class="num">${s.putts}</b></span><span>Fairways <b class="num">${s.fir}/${s.fe}</b></span><span>Greens <b class="num">${s.gir}/${s.n}</b></span></div>
+   ${s.n?`<button class="btn dk sec" data-act="shotmap" data-id="${esc(r.id)}">Shot maps</button>`:''}
    <details class="sec"><summary class="btn lnk">Scorecard</summary>${card(r)}</details>
    <button class="btn lnk del" data-act="delround" data-id="${esc(r.id)}">Delete</button></section>`}).join(''):`<div class="empty">No rounds yet. Play one from the Play tab.</div>`}
  </div>`}
@@ -732,7 +778,7 @@ function act(k,d,el,ev){
  case 'pickfeel':pick.feel=pick.feel===d.v?null:d.v;el.parentNode.querySelectorAll('.chip').forEach(b=>b.classList.toggle('on',b.dataset.v===pick.feel));break;
  case 'doball':{snap('Save shot');const s=h.shots[h.shots.length-1];const lie=pick.lie||'fairway';const fi=$('#ftin');const ft=lie==='green'&&fi&&fi.value!==''?+fi.value:null;const li=$('#leftin');const left=ft!=null?ft/3:(lie!=='green'&&li&&li.value!==''?+li.value:null);if(lie==='green'){h.puttFt=ft}
   let dist=null;if(s.start&&gpsOn())dist=R(yd(s.start,POS));else if(left!=null)dist=Math.max(0,s.from-left);else{const c=clubs().find(c=>c.name===s.club);if(c)dist=Math.min(c.total,s.from);s.est=true;}
-  s.dist=lie==='ob'?null:dist;s.endLie=lie;s.feel=pick.feel;s.lr=pick.lr;s.ls=pick.ls;r.walking=false;
+  s.end=gpsOn()?{lat:POS.lat,lon:POS.lon}:null;h.aim=null;s.dist=lie==='ob'?null:dist;s.endLie=lie;s.feel=pick.feel;s.lr=pick.lr;s.ls=pick.ls;r.walking=false;
   if(lie==='pen')h.pen++;
   if(lie==='ob'){h.pen++;h.left=s.from}else if(lie==='holed'){h.left=0}else if(left!=null)h.left=left;else if(dist!=null)h.left=Math.max(0,s.from-dist);
   changed('r_'+r.id);if(lie==='holed'){render();verifySheet()}else close();break}
@@ -747,7 +793,7 @@ function act(k,d,el,ev){
  case 'vfir':pick.fir=d.v;drawVerify();break;
  case 'confirm':{snap('Confirm hole');Object.assign(h,{score:pick.score,putts:pick.putts,pen:pick.pen,fir:pick.fir,gir:pick.score-pick.putts<=h.par-2,done:true});r.walking=false;
   let nx=r.holes.findIndex((x,i)=>i>r.cur&&!x.done);if(nx<0)nx=r.holes.findIndex(x=>!x.done);
-  if(nx<0){r.done=true;S.active=null;changed('r_'+r.id);const s=stats(r);render();sheet(`<h2>Round complete</h2><p class="num" style="font-size:64px;margin:0">${s.gross} <span style="font-size:26px">${tp(s.toPar)}</span></p><p>Net ${s.net} · ${s.putts} putts · fairways ${s.fir}/${s.fe} · greens ${s.gir}/${s.n}</p><button class="btn pri wide" data-act="tab" data-v="rounds">See it in Rounds</button>`)}
+  if(nx<0){r.done=true;S.active=null;changed('r_'+r.id);const s=stats(r);render();sheet(`<h2>Round complete</h2><p class="num" style="font-size:64px;margin:0">${s.gross} <span style="font-size:26px">${tp(s.toPar)}</span></p><p>Net ${s.net} · ${s.putts} putts · fairways ${s.fir}/${s.fe} · greens ${s.gir}/${s.n}</p><button class="btn pri wide" data-act="shotmap" data-id="${esc(r.id)}">See how every hole was played</button><button class="btn wide sec" data-act="tab" data-v="rounds">Go to Rounds</button>`)}
   else{r.cur=nx;changed('r_'+r.id);close();scrollTo(0,0)}break}
  case 'goto':snap('Change hole');r.cur=+d.v;r.walking=false;changed('r_'+r.id);render();break;
  case 'endround':sheet(`<h2>End this round?</h2><p class="note">Holes you’ve confirmed are kept in Rounds.</p><button class="btn pri wide" data-act="doend">End round</button><button class="btn wide sec" data-act="close">Keep playing</button>`);break;
@@ -776,6 +822,8 @@ function act(k,d,el,ev){
  case 'game':{const g=game();g[d.k]=g[d.k]===d.v?'':d.v;changed('profile');render();break}
  case 'dellearn':{const g=game();g.learned.splice(+d.i,1);changed('profile');render();break}
  case 'map':openMap();break;
+ case 'aimhere':if(TGT){snap('Set target');h.aim={lat:TGT.lat,lon:TGT.lon};changed('r_'+r.id);$('#mapwrap').hidden=true;MAPMSG='';render()}break;
+ case 'clearaim':snap('Clear target');h.aim=null;changed('r_'+r.id);render();break;
  case 'closemap':$('#mapwrap').hidden=true;MAPMSG='';render();break;
  case 'mmode':MMODE=d.v;MAPMSG='';mapInfo();break;
  case 'hzpick':HZPICK=d.v;mapInfo();break;
@@ -788,6 +836,9 @@ function act(k,d,el,ev){
  case 'delacct':sheet(`<h2>Delete your account?</h2><p class="note">This permanently deletes your login and everything saved to it — bag, courses, plans and every round. It can’t be undone.</p><button class="btn pri wide" data-act="dodelacct">Delete everything</button><button class="btn wide sec" data-act="close">Keep my account</button>`);break;
  case 'dodelacct':deleteAccount();break;
  case 'tcourse':TCID=d.v;render();break;
+ case 'shotmap':openShotMap(d.id);break;
+ case 'shothole':SI=+d.v;drawShot();break;
+ case 'closeshot':$('#shotwrap').hidden=true;break;
  case 'undo':undo();break;
  case 'fill':fillSet(d.v);break;
  case 'nudge':{const c=S.profile.bag.find(c=>c.id===d.id);if(c){setCarry(c,(+c.carry||0)+(+d.v));changed('profile');render()}break}
