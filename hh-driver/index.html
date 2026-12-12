@@ -290,6 +290,14 @@ function go(tab){
   window.scrollTo(0,0);
 }
 
+/* iPhone date/time wheels fire "change" on every spin. Only act once the driver is done:
+   when the field loses focus, or after a pause if the field isn't focused (Android dialogs). */
+function pickerInput(el, apply){
+  let t=null, done=false;
+  const fire=()=>{ clearTimeout(t); if(done) return; done=true; Promise.resolve(apply(el.value)).finally(()=>{ done=false; }); };
+  el.addEventListener("change",()=>{ clearTimeout(t); t=setTimeout(()=>{ if(document.activeElement!==el) fire(); },900); });
+  el.addEventListener("blur",()=>setTimeout(fire,50));
+}
 /* ---------- today ---------- */
 async function loadToday(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
@@ -322,11 +330,14 @@ async function saveShift(patch){
 function renderToday(){
   const sh=S.shift||{};
   const isToday=S.date===todayStr();
-  const dateIn=h("input",{type:"date",value:S.date,max:todayStr(),onchange:e=>{ S.date=e.target.value||todayStr(); loadToday(); }});
+  const dateIn=h("input",{type:"date",value:S.date,max:todayStr()});
+  pickerInput(dateIn, v=>{ if(v&&v!==S.date){ S.date=v; loadToday(); } });
   const truckSel=h("select",{onchange:e=>saveShift({truck:e.target.value})},
     S.trucks.map(t=>h("option",{value:t.id,selected:(sh.truck||S.member.default_truck||defaultTruckFor(S.member.display_name))===t.id},t.label||t.id)));
-  const startIn=h("input",{type:"time",value:timeVal(sh.start_time),onchange:e=>{ if(e.target.value) saveShift({start_time:centralISO(S.date,e.target.value)}).then(renderToday); }});
-  const endIn=h("input",{type:"time",value:timeVal(sh.end_time),onchange:e=>{ if(e.target.value) saveShift({end_time:centralISO(S.date,e.target.value)}).then(renderToday); }});
+  const startIn=h("input",{type:"time",value:timeVal(sh.start_time)});
+  const endIn=h("input",{type:"time",value:timeVal(sh.end_time)});
+  pickerInput(startIn, v=>{ if(v&&v!==timeVal(S.shift?.start_time)) return saveShift({start_time:centralISO(S.date,v)}).then(renderToday); });
+  pickerInput(endIn, v=>{ if(v&&v!==timeVal(S.shift?.end_time)) return saveShift({end_time:centralISO(S.date,v)}).then(renderToday); });
   const odoS=h("input",{type:"number",inputmode:"numeric",placeholder:"Start",value:sh.start_odometer??"",onchange:e=>saveShift({start_odometer:e.target.value===""?null:Number(e.target.value)})});
   const odoE=h("input",{type:"number",inputmode:"numeric",placeholder:"End",value:sh.end_odometer??"",onchange:e=>saveShift({end_odometer:e.target.value===""?null:Number(e.target.value)})});
   const notes=h("textarea",{placeholder:"Anything the office should know (wait time, breakdowns, where you loaded/dumped…)",value:sh.notes||"",onchange:e=>saveShift({notes:e.target.value})});
