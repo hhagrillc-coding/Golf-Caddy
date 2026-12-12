@@ -471,7 +471,14 @@ function replaceUpload(u){
 }
 async function reread(u){ replaceUpload({...u,status:"new"}); try{ const r=await callAI({action:"extract",upload_id:u.id}); replaceUpload(r.upload);}catch(e){ replaceUpload({...u,status:"error",extracted:{error:e.message}}); } }
 async function addNote(u){ const n=prompt("Note for this photo (e.g. 'load 3, Y Camp', 'DEF only')",u.note||""); if(n==null) return; const {data}=await sb.from("hh_uploads").update({note:n}).eq("id",u.id).select().single(); if(data) replaceUpload(data); }
-async function delUpload(u){ if(!confirm("Delete this photo?")) return; await sb.storage.from("hh-agri").remove([u.storage_path]); await sb.from("hh_uploads").delete().eq("id",u.id); S.uploads=S.uploads.filter(x=>x.id!==u.id); renderToday(); }
+async function delUpload(u){ if(!confirm("Delete this photo?")) return;
+  await sb.storage.from("hh-agri").remove([u.storage_path]);
+  const { error } = await sb.from("hh_uploads").delete().eq("id",u.id); if(error) return toast(error.message);
+  S.uploads=S.uploads.filter(x=>x.id!==u.id);
+  if(S.office) S.office.uploads=S.office.uploads.filter(x=>x.id!==u.id);
+  toast("Photo deleted");
+  if(MODE==="office") return S.redraw?S.redraw():renderOffice();
+  renderToday(); }
 async function submitDay(){
   try{ await ensureShift(); }catch(e){ return toast(e.message); }
   const sh=S.shift;
@@ -928,6 +935,7 @@ async function loadOffice(){
   renderOffice();
 }
 function renderOffice(){
+  S.redraw=null;
   const O=S.office; const pending=S.members.filter(m=>!m.approved);
   // weekly roll-up by truck
   const byTruck={};
@@ -1049,6 +1057,19 @@ async function approveDay(s, redraw){
   if(error) return toast(error.message);
   Object.assign(s,data); toast("Day approved"); redraw();
 }
+async function deleteDay(s){
+  const ups=await uploadsFor(s);
+  const inv=await sb.from("hh_invoices").select("invoice_number,lines,status").neq("status","void");
+  const onInv=[...new Set((inv.data||[]).filter(i=>(i.lines||[]).some(l=>String(l.key||"").startsWith(s.id+":"))).map(i=>"#"+i.invoice_number))];
+  const n=(s.haul_log?.loads||[]).length;
+  if(!confirm(`Delete ${memberName(s.user_id)}'s day – ${fmtDate(s.work_date)}?\n\nThis removes the hours, ${n} load${n===1?"":"s"}, typed expenses and ${ups.length} photo${ups.length===1?"":"s"}. It can't be undone.`+(onInv.length?`\n\nHeads up: loads from this day are on invoice ${onInv.join(", ")}. Those invoices stay as they are.`:""))) return;
+  if(ups.length) await sb.storage.from("hh-agri").remove(ups.map(u=>u.storage_path));
+  await sb.from("hh_uploads").delete().eq("shift_id",s.id);
+  const { error } = await sb.from("hh_shifts").delete().eq("id",s.id);
+  if(error) return toast(error.message);
+  if(S.office){ S.office.shifts=S.office.shifts.filter(x=>x.id!==s.id); S.office.uploads=S.office.uploads.filter(u=>u.shift_id!==s.id); }
+  toast("Day deleted"); renderOffice();
+}
 async function reopenDay(s, redraw){
   if(!confirm("Reopen this day? Hours and loads become editable again, and it won't count as approved until you approve it again.")) return;
   const { data, error } = await sb.from("hh_shifts").update({approved_at:null,approved_by:null}).eq("id",s.id).select().single();
@@ -1070,8 +1091,14 @@ function officeEditDay(s){
     h("div",{class:"card"},h("h2",{},"Haul log"),
       h("button",{class:"btn alt",onclick:()=>document.getElementById("hoursCard")?.scrollIntoView({behavior:"smooth"})},"⏱ Edit driver hours ↑"),
       s.approved_at?null:h("button",{class:"btn",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; await buildFor(s); draw(); }},s.haul_log?"↻ Rebuild haul log":"Build haul log"),
-      s.haul_log?renderLog(s.haul_log,s):null)); };
-  draw(); window.scrollTo(0,0);
+      s.haul_log?renderLog(s.haul_log,s):null),
+    h("div",{class:"card"},
+      h("h2",{},"Photos ("+(S.office?.uploads||[]).filter(u=>u.shift_id===s.id).length+")"),
+      (S.office?.uploads||[]).filter(u=>u.shift_id===s.id).map(u=>uploadItem(u))),
+    h("div",{class:"card"},
+      s.approved_at?h("p",{class:"muted"},"Reopen the day before deleting it."):
+      h("button",{class:"btn",style:"background:var(--red)",onclick:()=>deleteDay(s)},"🗑 Delete this whole day"))); };
+  S.redraw=draw; draw(); window.scrollTo(0,0);
 }
 function addDayForm(){
   const drv=h("select",{},h("option",{value:""},"Driver…"),(S.members||[]).filter(m=>m.role==="driver"&&m.approved).map(d=>h("option",{value:d.user_id},d.display_name)));
