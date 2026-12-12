@@ -39,6 +39,7 @@ input,select,textarea{font-size:16px;background:var(--soft);border:1px solid var
 .top .meta{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;font-size:15px;opacity:.92}
 .top h1{font-size:34px}
 .badge{display:inline-block;background:var(--flag);color:#1b1400;border-radius:99px;padding:1px 10px;font-size:13px;font-weight:600}
+.endbtn{flex:none;min-height:36px;padding:6px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font:600 14px Barlow,sans-serif;cursor:pointer}
 .undo{position:absolute;z-index:3;right:max(4vw,16px);top:calc(14px + env(safe-area-inset-top));display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-weight:600;cursor:pointer}
 .top{position:relative}.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:#0b1d13;color:#fff;padding:10px 16px;border-radius:99px;z-index:20;font-size:15px}
 .maplbl.seg{background:rgba(255,79,216,.92);color:#fff;font-weight:700}.plsegs{margin:0 0 6px;padding-left:22px;font-size:16px;line-height:1.5}
@@ -689,7 +690,7 @@ function playView(){
  return `<header class="top">${undoBtn()}
   <div class="meta" style="padding-right:96px"><h1>Hole ${h.n}</h1><span class="num" style="font-size:22px">Par ${h.par} · ${h.yards} yds</span><span>HCP ${h.hcp}</span>${h.given?`<span class="badge">${h.given} stroke${h.given>1?'s':''}</span>`:''}</div>
   ${(()=>{const sp=spGet(courseOf(r),r.tee,hk(h));const ln=sp&&sp.green?spLine(sp):'';if(ln)return `<div class="gp"><span class="gpl">Your plan</span><b>${esc(ln)}</b></div>`;const g=holePlan(courseOf(r),h,r.id);return g?`<div class="gp"><span class="gpl">Game plan</span><b>${esc(g.tee)}</b><span>${esc(g.plan)}</span></div>`:''})()}
-  <div class="tiny">${esc(r.courseName)} · ${esc(r.tee)} · thru ${st.n}: ${tp(st.toPar)} (net ${tp(st.netPar)})</div>
+  <div class="tiny" style="display:flex;align-items:center;gap:10px;justify-content:space-between"><span>${esc(r.courseName)} · ${esc(r.tee)} · thru ${st.n}: ${tp(st.toPar)} (net ${tp(st.netPar)})</span><button class="endbtn" data-act="endround">End round</button></div>
   ${strip(r,h)}
   <div class="big">${onGreen&&h.puttFt!=null?`<span class="n num">${h.puttFt}</span><span class="u">feet to the pin<br><span class="tiny">first putt</span></span>`:`<span class="n num">${a.rem.yds}</span><span class="u">yds to pin<br><span class="tiny">${esc(a.rem.src)}</span></span>`}
    ${onGreen&&h.puttFt!=null?'':`<span class="plays num" style="padding-bottom:8px">plays like ${a.p.yds}</span>`}</div>
