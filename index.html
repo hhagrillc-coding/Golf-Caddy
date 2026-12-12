@@ -1084,6 +1084,8 @@ function act(k,d,el,ev){
  case 'addcourse':addCourseSheet();break;
  case 'scancard':scanCard();break;
  case 'lookupcourse':lookupCourse();break;
+ case 'lookupai':lookupCourse(true);break;
+ case 'ogpick':ogPick(d.v);break;
  case 'newcourse':{sheet(null);const c={id:uid(),at:0,name:'New course',par:Array(18).fill(4),hcp:[...Array(18).keys()].map(i=>i+1),greens:{},tees:[{name:'White',rating:'',slope:'',yards:Array(18).fill('')}]};S.courses.push(c);S.editCourse=c.id;changed('c_'+c.id);render();break}
  case 'addtee':{const c=S.courses.find(x=>x.id===S.editCourse)||S.courses[0];c.tees.push({name:'Tee '+(c.tees.length+1),rating:'',slope:'',yards:Array(18).fill('')});changed('c_'+c.id);render();break}
  case 'deltee':{const c=S.courses.find(x=>x.id===S.editCourse)||S.courses[0];c.tees.splice(+d.v,1);changed('c_'+c.id);render();break}
@@ -1117,14 +1119,46 @@ async function scanCard(){const f=($('#scfile')||{}).files;const msg=$('#acmsg')
   const t=await aiCall({task:'scorecard',image:img,prompt:`This is a photo of a golf course scorecard. Read it carefully and reply with JSON only, shaped ${CARD_SHAPE}. Include every tee row with its yardages, rating and slope if printed. Pars and handicap (stroke index) rows go in par and hcp. Use null for anything you can't read; never guess numbers.`});
   const c=courseFrom(parseJSON(t),'From your scorecard photo — check the numbers.');sheet(null);TOAST=`Added ${c.name}`;render();setTimeout(()=>{TOAST='';render()},2500)}
  catch(e){msg.textContent=(e&&e.message)||'Couldn’t read that photo. Try a sharper, straight-on picture.'}}
-async function lookupCourse(){const nm=(($('#lk_name')||{}).value||'').trim(),pl=(($('#lk_place')||{}).value||'').trim();const msg=$('#acmsg');if(!nm){msg.textContent='Type the course name.';return}
- msg.textContent='Searching for the scorecard…';try{
+/* ---------- OpenGolfAPI course lookup (free, ODbL — © OpenStreetMap contributors) ---------- */
+const OG='https://api.opengolfapi.org';let OGRES=[];
+const STATES={alabama:'AL',alaska:'AK',arizona:'AZ',arkansas:'AR',california:'CA',colorado:'CO',connecticut:'CT',delaware:'DE',florida:'FL',georgia:'GA',hawaii:'HI',idaho:'ID',illinois:'IL',indiana:'IN',iowa:'IA',kansas:'KS',kentucky:'KY',louisiana:'LA',maine:'ME',maryland:'MD',massachusetts:'MA',michigan:'MI',minnesota:'MN',mississippi:'MS',missouri:'MO',montana:'MT',nebraska:'NE',nevada:'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND',ohio:'OH',oklahoma:'OK',oregon:'OR',pennsylvania:'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD',tennessee:'TN',texas:'TX',utah:'UT',vermont:'VT',virginia:'VA',washington:'WA','west virginia':'WV',wisconsin:'WI',wyoming:'WY','district of columbia':'DC'};
+function stateOf(pl){const s=String(pl||'').trim();const m=s.match(/(?:^|[\s,])([A-Za-z]{2})\s*$/);if(m&&Object.values(STATES).includes(m[1].toUpperCase()))return m[1].toUpperCase();const l=s.toLowerCase();for(const k in STATES)if(l.endsWith(k))return STATES[k];return ''}
+async function ogGet(path){try{const r=await fetch(OG+path,{headers:{Accept:'application/json'}});if(r.status===404)return null;if(!r.ok)throw new Error('og '+r.status);return await r.json()}
+ catch(e){if(SB_READY&&AUTH){return await sbRaw('/functions/v1/course-data?p='+encodeURIComponent(path),{method:'GET'})}throw e}}
+const ogLL=p=>{if(!p)return null;if(Array.isArray(p)&&p.length>=2&&isFinite(p[0]))return{lat:+p[0],lon:+p[1]};const la=p.lat??p.latitude,lo=p.lng??p.lon??p.longitude;return la!=null&&lo!=null&&isFinite(la)&&isFinite(lo)?{lat:+la,lon:+lo}:(p.center?ogLL(p.center):null)};
+async function ogSearch(nm,pl){const st=stateOf(pl);const city=st?String(pl).replace(/,?\s*[^,]*$/,'').trim().toLowerCase():String(pl||'').trim().toLowerCase();
+ const q=s=>`/api/v1/courses/search?q=${encodeURIComponent(nm)}${s?'&state='+s:''}&limit=10`;let j=await ogGet(q(st));let list=(j&&j.courses)||[];if(!list.length&&st){j=await ogGet(q(''));list=(j&&j.courses)||[]}
+ if(city)list.sort((a,b)=>(String(b.city||'').toLowerCase()===city)-(String(a.city||'').toLowerCase()===city));return list}
+function ogCourse(d){const H=(d.holes_data||[]).filter(h=>h&&+h.number>=1).sort((a,b)=>a.number-b.number);let hs=H.slice(0,18);if(hs.length!==18&&hs.length!==9)throw{message:`OpenGolfAPI has ${hs.length||'no'} holes for this course — try a scorecard photo instead.`};
+ const par=hs.map(h=>+h.par||null);if(par.some(x=>!x))throw{message:'Some hole pars are missing there — try a scorecard photo instead.'};
+ const hcp=hs.every(h=>+h.handicap_index)?hs.map(h=>+h.handicap_index):null;
+ const byName={};for(const t of d.tees||[]){const nm=t.tee_name||t.tee_color||'Tee';const male=/^m/i.test(t.gender||'m');if(!byName[nm]||(male&&!byName[nm].male))byName[nm]={t,male}}
+ const yk=(h,t)=>{const y=h.yardages||{};const cand=[t.tee_color,t.tee_name,String(t.tee_key||'').split('-')[0]].filter(Boolean).map(x=>String(x).toLowerCase());for(const c of cand)if(y[c]!=null)return +y[c];const k=Object.keys(y).find(k=>cand.includes(k.toLowerCase()));return k?+y[k]:null};
+ const tees=Object.values(byName).map(({t})=>({name:t.tee_name||t.tee_color||'Tee',rating:t.course_rating??null,slope:t.slope??null,yards:hs.map(h=>yk(h,t))})).filter(t=>t.yards.every(y=>y>0));
+ /* tees only listed per hole (no ratings) */
+ if(!tees.length&&hs[0]&&hs[0].yardages)for(const k of Object.keys(hs[0].yardages)){const y=hs.map(h=>+(h.yardages||{})[k]||0);if(y.every(v=>v>0))tees.push({name:k[0].toUpperCase()+k.slice(1),rating:null,slope:null,yards:y})}
+ tees.sort((a,b)=>b.yards.reduce((s,v)=>s+v,0)-a.yards.reduce((s,v)=>s+v,0));
+ const c=courseFrom({name:d.course_name||d.club_name,city:[d.city,d.state].filter(Boolean).join(', '),par,hcp,tees},'Scorecard from OpenGolfAPI (© OpenStreetMap contributors, ODbL) — check it against the card at the club.');
+ c.city=[d.city,d.state].filter(Boolean).join(', ');const ce=ogLL({lat:d.lat??d.latitude,lng:d.lng??d.longitude});if(ce)c.center={lat:+ce.lat.toFixed(5),lon:+ce.lon.toFixed(5)};c.og=d.id;
+ c.teePos={};c.hazards={};let gm=0;const nine=hs.length===9;
+ hs.forEach((h,i)=>{const ns=nine?[i+1,i+10]:[i+1];const g=h.green||{};const gc=ogLL(g.center);for(const n of ns){if(gc){c.greens[n]={lat:gc.lat,lon:gc.lon,...(ogLL(g.front)?{front:ogLL(g.front)}:{}),...(ogLL(g.back)?{back:ogLL(g.back)}:{}),src:'og'};gm++}
+  const tp=ogLL(h.tee_coords);if(tp)c.teePos[n]=tp;
+  const hz=(h.hazards||[]).map(z=>{const p=ogLL(z);if(!p)return null;const ty=String(z.type||z.kind||'');return{t:/water|lake|pond|creek/i.test(ty)?'Water':/bunker|sand/i.test(ty)?'Bunker':/ob|out.?of.?bounds/i.test(ty)?'OB':/tree|wood/i.test(ty)?'Trees':'Other',lat:p.lat,lon:p.lon}}).filter(Boolean).slice(0,12);if(hz.length)c.hazards[n]=hz}});
+ changed('c_'+c.id);return{c,gm}}
+async function ogPick(id){const msg=$('#ogmsg')||$('#acmsg');msg.textContent='Loading the scorecard…';try{const d=await ogGet('/api/v1/courses/'+encodeURIComponent(id));if(!d)throw{message:'That course isn’t there anymore.'};const {c,gm}=ogCourse(d);
+  sheet(null);S.tab='course';TOAST=`Added ${c.name}${gm?` with ${gm} greens mapped`:''}`;render();setTimeout(()=>{TOAST='';render()},3000)}
+ catch(e){msg.textContent=(e&&e.message)||'Couldn’t load that course. Check your signal and try again.'}}
+async function lookupCourse(ai){const nm=(($('#lk_name')||{}).value||'').trim(),pl=(($('#lk_place')||{}).value||'').trim();const msg=$('#ogmsg')||$('#acmsg');if(!nm){msg.textContent='Type the course name.';return}
+ if(!ai){msg.textContent='Searching the course database…';$('#ogres').innerHTML='';try{OGRES=await ogSearch(nm,pl)}catch(e){OGRES=null}
+  if(OGRES&&OGRES.length){msg.textContent='Tap your course:';$('#ogres').innerHTML=`<ul class="list">${OGRES.map(c=>`<li><button class="btn lnk" style="text-align:left;flex:1" data-act="ogpick" data-v="${esc(c.id)}"><b>${esc(c.course_name||c.club_name||'Course')}</b><br><span class="tiny">${esc([c.city,c.state].filter(Boolean).join(', '))}${(c.holes)?` · ${c.holes} holes`:''}${(c.par||c.par_total)?` · par ${c.par||c.par_total}`:''}</span></button></li>`).join('')}</ul>${AI_OK()?'<button class="btn lnk" data-act="lookupai">Not listed? Search the web instead</button>':''}`;return}
+  if(!AI_OK()){msg.textContent=OGRES?'Not in the course database. Try a shorter name, or scan the scorecard.':'Couldn’t reach the course database. Check your signal, or scan the scorecard.';return}}
+ msg.textContent='Searching the web for the scorecard…';try{
   const t=await aiCall({task:'lookup',web:true,prompt:`Find the official scorecard for the golf course "${nm}"${pl?' in '+pl:''}. Search the web (the club's own site, then GolfPass, BlueGolf, the state golf association or USGA course rating database). Reply with JSON only, shaped ${CARD_SHAPE}. Use only numbers you actually found; null where you found nothing; never estimate. Put the page you used in "source".`});
-  const c=courseFrom(parseJSON(t),'Found online — check it against the card at the club.');sheet(null);TOAST=`Added ${c.name}`;render();setTimeout(()=>{TOAST='';render()},2500)}
+  const c=courseFrom(parseJSON(t),'Found online — check it against the card at the club.');if(pl)c.city=pl;sheet(null);TOAST=`Added ${c.name}`;render();setTimeout(()=>{TOAST='';render()},2500)}
  catch(e){msg.textContent=(e&&e.message)||'Couldn’t find a scorecard for that course.'}}
 function addCourseSheet(){sheet(`<h2>Add a new course</h2>
+ ${!IN_CLAUDE?`<section class="card"><h3>Look it up</h3><p class="note" style="margin-top:0">Searches a free database of 16,000+ US courses — scorecard, tees and ratings in one tap.</p><label style="display:block"><span class="lbl">Course name</span><input id="lk_name" placeholder="e.g. Big Creek Golf & Country Club"></label><label class="sec" style="display:block"><span class="lbl">City and state</span><input id="lk_place" placeholder="e.g. Mountain Home, AR"></label><button class="btn pri sec" data-act="lookupcourse">Find it</button><p class="tiny">Course data: OpenGolfAPI, © OpenStreetMap contributors (ODbL).</p><p class="note" id="ogmsg" role="status"></p><div id="ogres"></div></section>`:''}
  <section class="card"><h3>Scan the scorecard</h3><p class="note" style="margin-top:0">Take a photo or pick one from your library.</p><input id="scfile" type="file" accept="image/*"><button class="btn pri sec" data-act="scancard">Read scorecard</button></section>
- ${!IN_CLAUDE?`<section class="card"><h3>Look it up online</h3><label style="display:block"><span class="lbl">Course name</span><input id="lk_name" placeholder="e.g. Big Creek Golf & Country Club"></label><label class="sec" style="display:block"><span class="lbl">City and state</span><input id="lk_place" placeholder="e.g. Mountain Home, AR"></label><button class="btn pri sec" data-act="lookupcourse">Find it</button></section>`:''}
  <p class="note" id="acmsg" role="status"></p>
  <button class="btn wide" data-act="newcourse">Type it in myself</button><button class="btn wide sec" data-act="close">Cancel</button>`)}
 async function fillCard(){const t=$('#paste');const msg=$('#fillmsg');if(!t||!t.value.trim()||!SAMPLE)return;msg.textContent='Reading the scorecard…';
