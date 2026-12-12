@@ -79,6 +79,9 @@ td.n,th.n{text-align:right}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
 .locked{opacity:.55;pointer-events:none}
+.msg .msgbody{white-space:pre-wrap;font-size:17px;margin-top:6px}.msg.pinned{border-color:var(--green2)}
+.msg.urgent{border-color:var(--red);background:#fbeae7}@media (prefers-color-scheme: dark){.msg.urgent{background:#3a1f1b}}
+nav button{position:relative}.badge{position:absolute;top:4px;left:calc(50% + 6px);background:var(--red);color:#fff;font-style:normal;font-size:11px;font-weight:800;min-width:18px;height:18px;line-height:18px;border-radius:9px;padding:0 5px}
 .daynav{display:flex;align-items:center;gap:10px}.daynav .mid{flex:1;text-align:center}.daynav .mid .t{font-size:20px}
 .daynav .arrow{width:56px;height:56px;margin:0;padding:0;font-size:20px;flex:none}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{flex:1;border:0;background:var(--bg);color:var(--ink);font:inherit;font-weight:700;padding:10px 14px}.seg button.on{background:var(--green2);color:#fff}
@@ -201,6 +204,7 @@ async function loadMember(){
   S.trucks=t.data||[];
   await loadCustomers();
   if(S.member.role==="admin"){ const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[]; }
+  if(MODE==="driver"){ try{ await loadBoardData(); }catch(_){} if(!S.boardTimer) S.boardTimer=setInterval(()=>{ if(!document.hidden && S.tab!=="board") refreshBadge(); },120000); }
   renderShell();
   go(S.tab);
 }
@@ -302,15 +306,16 @@ function renderShell(){
   setHeader();
   const nav=document.getElementById("nav"); nav.classList.remove("hide");
   const tabs = MODE==="office"
-    ? [["office","🏢","Drivers & days"],["assign","📌","Assign"],["invoices","💵","Invoices"]]
-    : [["today","📋","Today"],["history","🗓️","My days"]];
-  nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>{ if(k==="today") S.date=todayStr(); go(k); }},h("span",{},i),l)));
+    ? [["office","🏢","Drivers"],["assign","📌","Assign"],["board","📣","Board"],["invoices","💵","Invoices"]]
+    : [["today","📋","Today"],["board","📣","Board"],["history","🗓️","My days"]];
+  nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>{ if(k==="today") S.date=todayStr(); go(k); }},h("span",{},i),l,
+    (k==="board"&&MODE==="driver"&&unreadCount())?h("i",{class:"badge"},unreadCount()):null)));
 }
 function go(tab){
-  const ok = MODE==="office" ? ["office","assign","invoices"] : ["today","history"];
+  const ok = MODE==="office" ? ["office","assign","board","invoices"] : ["today","board","history"];
   if(!ok.includes(tab) || (MODE==="office" && S.member?.role!=="admin")) tab=HOME;
   S.tab=tab; renderShell();
-  if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else if(tab==="assign") loadAssign(); else loadOffice();
+  if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else if(tab==="assign") loadAssign(); else if(tab==="board") loadBoard(); else loadOffice();
   window.scrollTo(0,0);
 }
 
@@ -329,6 +334,7 @@ let hiddenAt=0;
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden){ hiddenAt=Date.now(); return; }
   if(MODE!=="driver"||!S.member) return;
+  refreshBadge();
   const away=Date.now()-hiddenAt;
   if(S.date!==todayStr() && (away>5*60*1000 || S.lastToday!==todayStr())){ S.date=todayStr(); if(S.tab==="today") loadToday(); }
 });
@@ -414,7 +420,11 @@ function renderToday(){
         isToday?null:h("button",{class:"btn alt small",style:"margin-top:6px",onclick:()=>{ S.date=todayStr(); loadToday(); }},"Back to today"),
         h("div",{class:"hide"},dateIn)),
       h("button",{class:"btn alt arrow","aria-label":"Next day",disabled:isToday,onclick:()=>shiftDay(1)},"▶"));
+  const nUnread=unreadCount();
+  const boardBanner=h("div",{id:"boardBanner",class:"card msg urgent"+(nUnread?"":" hide"),style:"cursor:pointer",onclick:()=>go("board")},
+    h("div",{class:"t"},"📣 "+nUnread+" new message"+(nUnread>1?"s":"")+" from the office"),h("div",{class:"muted"},"Tap to read"));
   $app().replaceChildren(
+    boardBanner,
     dayNav,
     assignmentCard(),
     approved?h("div",{class:"card submitted"},
@@ -924,6 +934,76 @@ function renderCustomers(){
         const r=ex?await sb.from("hh_customers").update({active:true}).eq("id",ex.id):await sb.from("hh_customers").insert({name:v});
         if(r.error) return toast(r.error.message); await loadCustomers(); toast(v+" added"); renderCustomers(); }},"Add customer")));
   window.scrollTo(0,0);
+}
+
+/* ---------- message board (office posts, drivers read) ---------- */
+async function loadBoardData(){
+  const [m,r]=await Promise.all([
+    sb.from("hh_messages").select("*").order("pinned",{ascending:false}).order("created_at",{ascending:false}).limit(100),
+    sb.from("hh_message_reads").select("message_id,user_id,read_at")]);
+  S.messages=m.data||[]; S.reads=r.data||[];
+}
+function unreadCount(){
+  if(!S.messages) return 0;
+  const mine=new Set((S.reads||[]).filter(r=>r.user_id===S.user.id).map(r=>r.message_id));
+  return S.messages.filter(m=>!mine.has(m.id)).length;
+}
+async function refreshBadge(){
+  if(MODE!=="driver"||!S.member) return;
+  try{ await loadBoardData(); }catch(_){ return; }
+  renderShell();
+  if(S.tab==="today"){ const ban=document.getElementById("boardBanner"); const n=unreadCount();
+    if(ban){ ban.classList.toggle("hide",!n); ban.querySelector(".t").textContent="📣 "+n+" new message"+(n>1?"s":"")+" from the office"; } }
+}
+function msgTime(t){ return new Date(t).toLocaleString("en-US",{timeZone:"America/Chicago",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); }
+function msgCard(m, extra){
+  return h("div",{class:"card msg"+(m.urgent?" urgent":"")+(m.pinned?" pinned":"")},
+    h("div",{class:"muted"},(m.pinned?"📌 Pinned · ":"")+(m.urgent?"⚠ Urgent · ":"")+msgTime(m.created_at)),
+    h("div",{class:"msgbody"},m.body),
+    extra||null);
+}
+async function loadBoard(){
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  await loadBoardData();
+  if(MODE==="driver"){
+    const mine=new Set(S.reads.filter(r=>r.user_id===S.user.id).map(r=>r.message_id));
+    const unread=S.messages.filter(m=>!mine.has(m.id));
+    $app().replaceChildren(
+      h("div",{class:"card"},h("h2",{},"📣 Office board"),h("p",{class:"muted"},"Messages from the office. This board is read-only.")),
+      S.messages.length?S.messages.map(m=>msgCard(m, !mine.has(m.id)?h("span",{class:"pill amber"},"new"):null)):h("div",{class:"card muted"},"No messages yet."));
+    if(unread.length){
+      await sb.from("hh_message_reads").upsert(unread.map(m=>({message_id:m.id,user_id:S.user.id})),{onConflict:"message_id,user_id",ignoreDuplicates:true});
+      unread.forEach(m=>S.reads.push({message_id:m.id,user_id:S.user.id,read_at:new Date().toISOString()}));
+      renderShell();
+    }
+    return;
+  }
+  // office
+  const drv=(S.members||[]).filter(m=>m.role==="driver"&&m.approved);
+  const body=h("textarea",{placeholder:"Message for all drivers (schedule changes, weather, safety, pay day…)",style:"min-height:110px"});
+  const pin=h("input",{type:"checkbox",style:"width:auto"}), urg=h("input",{type:"checkbox",style:"width:auto"});
+  const post=h("button",{class:"btn",onclick:async()=>{
+    const v=body.value.trim(); if(!v) return toast("Type a message");
+    post.disabled=true;
+    const {error}=await sb.from("hh_messages").insert({body:v,pinned:pin.checked,urgent:urg.checked});
+    post.disabled=false; if(error) return toast(error.message);
+    toast("Posted to all drivers"); loadBoard(); }},"Post to all drivers");
+  $app().replaceChildren(
+    h("div",{class:"card"},h("h2",{},"📣 Post to drivers"),body,
+      h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin to top"),
+      h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},urg,"Mark urgent (shows red)"),
+      post,h("p",{class:"muted"},"Drivers can read but not reply. They'll see a banner when they open the app.")),
+    S.messages.map(m=>{
+      const readers=new Set(S.reads.filter(r=>r.message_id===m.id).map(r=>r.user_id));
+      const seen=drv.filter(d=>readers.has(d.user_id)).map(d=>d.display_name.split(" ")[0]);
+      const not=drv.filter(d=>!readers.has(d.user_id)).map(d=>d.display_name.split(" ")[0]);
+      return msgCard(m,h("div",{},
+        h("div",{class:"muted",style:"margin-top:8px"},"Seen: "+(seen.join(", ")||"nobody yet")),
+        not.length?h("div",{class:"muted"},"Not yet: "+not.join(", ")):null,
+        h("div",{style:"display:flex;gap:6px;margin-top:8px"},
+          h("button",{class:"btn alt small",onclick:async()=>{ await sb.from("hh_messages").update({pinned:!m.pinned}).eq("id",m.id); loadBoard(); }},m.pinned?"Unpin":"Pin"),
+          h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this message?")) return; await sb.from("hh_messages").delete().eq("id",m.id); loadBoard(); }},"Delete"))));
+    }));
 }
 
 /* ---------- history ---------- */
