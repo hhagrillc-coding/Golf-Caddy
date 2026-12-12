@@ -47,6 +47,12 @@ header h1 b{color:var(--orange)}
 #map{position:relative;background:#2b3127}
 #layerBtn{position:absolute;z-index:500;right:10px;top:10px}
 #fsBtn{position:absolute;z-index:500;right:10px;top:56px}
+#selBar{position:absolute;z-index:550;left:10px;top:10px;right:150px;display:flex;gap:6px;align-items:center;background:#1b1f17e6;border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 10px}
+#selBar[hidden],#app.drawing #selBar{display:none}
+#selBar b{flex:1;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#selBar .ib{height:36px;padding:0 8px;font-size:14px}
+#selDel{color:var(--bad)}
+@media(max-width:420px){#selBar{right:10px;top:auto;bottom:44px}#app.fs #selBar{bottom:calc(env(safe-area-inset-bottom) + 100px)}}
 #drawBtn{position:absolute;z-index:500;right:10px;top:102px}
 #app.fs #drawBtn{top:calc(env(safe-area-inset-top) + 102px)}
 #drawBar{display:none;position:absolute;z-index:600;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#1b1f17f0;border:1px solid var(--orange);border-radius:12px;padding:10px;font-size:15px}
@@ -95,6 +101,7 @@ header h1 b{color:var(--orange)}
     <input type="range" id="fsSlider" min="0" max="167" value="0" aria-label="Forecast hour">
   </div>
   <div id="coord">Tap the map to drop a pin</div>
+  <div id="selBar" hidden><b id="selName"></b><button class="ib" id="selEdit">Edit</button><button class="ib" id="selDel">Delete</button><button class="ib" id="selX" aria-label="Close">✕</button></div>
 </div>
 
 <style>
@@ -493,6 +500,7 @@ function setPos(lat, lon, recenter, reload = true){
   pin.setLatLng([pos.lat, pos.lon]);
   if (recenter) map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 15));
   $('coord').textContent = pos.lat.toFixed(4) + ', ' + pos.lon.toFixed(4);
+  drawSel();
   if (reload) load(); else render();
 }
 const curStand = () => stands.find(s => s.id === $('spots').value);
@@ -537,9 +545,37 @@ function drawSpots(){
     (areas.length ? '<optgroup label="Hunting areas">' + areas.map(a=>`<option value="a:${esc(a.id)}">${esc(a.name)}</option>`).join('') + '</optgroup>' : '') +
     (stands.length ? '<optgroup label="Stands">' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') + '</optgroup>' : '');
   $('spots').value = [...$('spots').options].some(o=>o.value===v) ? v : '';
+  if (typeof drawSel === 'function') drawSel();
   $('lStand').innerHTML = '<option value="">Pin location</option>' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
 }
+function selected(){
+  const v = $('spots').value;
+  if (v.startsWith('a:')){ const a = areas.find(x => x.id === v.slice(2)); return a ? {kind:'area', it:a} : null; }
+  const s = stands.find(x => x.id === v); return s ? {kind:'stand', it:s} : null;
+}
+function drawSel(){
+  const sel = selected(); $('selBar').hidden = !sel;
+  if (!sel) return;
+  $('selName').textContent = (sel.kind === 'area' ? 'Area: ' : 'Stand: ') + sel.it.name;
+  $('selDel').textContent = 'Delete'; delete $('selDel').dataset.sure;
+}
+$('selX').onclick = () => { $('spots').value = ''; drawSel(); };
+$('selEdit').onclick = () => {
+  const sel = selected(); if (!sel) return;
+  if (sel.kind === 'area') return setDrawing(true, sel.it);
+  openEd = sel.it.id; showTab('st'); render();
+  const box = document.querySelector(`.st[data-id="${CSS.escape(sel.it.id)}"]`); if (box) box.scrollIntoView({block:'center'});
+};
+$('selDel').onclick = () => {
+  const sel = selected(); if (!sel) return;
+  const b = $('selDel');
+  if (!b.dataset.sure){ b.dataset.sure = 1; b.textContent = 'Sure?'; return; }
+  if (sel.kind === 'area'){ areas = areas.filter(x => x !== sel.it); kill('a_' + sel.it.id); saveAreas(); }
+  else { stands = stands.filter(x => x !== sel.it); kill('s_' + sel.it.id); saveStands(); }
+  $('spots').value = ''; drawSpots(); drawAreas(); render(); drawSel();
+};
 $('spots').onchange = () => {
+  drawSel();
   const v = $('spots').value;
   if (v.startsWith('a:')){ const a = areas.find(x => x.id === v.slice(2)); if (a) showArea(a); return; }
   const s = curStand(); if (s) setPos(s.lat, s.lon, true);
@@ -855,12 +891,12 @@ function drawStands(){
       ${v.why ? `<p>${esc(v.why)}</p>` : ''}
       ${st.deer.length ? `<div class="dots" style="grid-template-columns:repeat(${hrs.length},minmax(0,1fr))">${dots}</div><div class="dl"><span>${hm(H.time[hrs[0]])}</span><span>${goodHrs.length} good hrs</span><span>${hm(H.time[hrs[hrs.length-1]])}</span></div>` : ''}
       ${st.notes ? `<p>${esc(st.notes)}</p>` : ''}
-      <div class="acts"><button class="ib" data-a="go">Show on map</button><button class="ib" data-a="ed">${openEd===st.id?'Done':'Edit'}</button></div>
+      <div class="acts"><button class="ib" data-a="go">Show on map</button><button class="ib" data-a="ed">${openEd===st.id?'Done':'Edit'}</button><button class="ib" data-a="del" style="color:var(--bad)">Delete</button></div>
       <div class="ed ${openEd===st.id?'on':''}">
         <div class="rose">${rose}</div>
         <input class="inp" data-f="name" value="${esc(st.name)}" placeholder="Name" style="margin-bottom:6px">
         <input class="inp" data-f="notes" value="${esc(st.notes)}" placeholder="Approach / notes, e.g. walk in along the creek">
-        <div class="acts"><button class="ib" data-a="move">Move to pin</button><button class="ib" data-a="del" style="color:var(--bad)">Delete stand</button></div>
+        <div class="acts"><button class="ib" data-a="move">Move stand to pin</button></div>
       </div></div>`;
   }).join('');
 }
@@ -1006,7 +1042,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612120808';
+const APP_VERSION = '202612120845';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
