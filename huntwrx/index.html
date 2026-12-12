@@ -47,6 +47,17 @@ header h1 b{color:var(--orange)}
 #map{position:relative;background:#2b3127}
 #layerBtn{position:absolute;z-index:500;right:10px;top:10px}
 #fsBtn{position:absolute;z-index:500;right:10px;top:56px}
+#drawBtn{position:absolute;z-index:500;right:10px;top:102px}
+#app.fs #drawBtn{top:calc(env(safe-area-inset-top) + 102px)}
+#drawBar{display:none;position:absolute;z-index:600;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#1b1f17f0;border:1px solid var(--orange);border-radius:12px;padding:10px;font-size:15px}
+#app.drawing #drawBar{display:block}
+#app.drawing #fsBar,#app.drawing #coord,#app.drawing #drawBtn{display:none}
+#drawBar [hidden]{display:none}
+#drawBar .acts{display:flex;gap:6px;margin-top:8px}
+#drawBar .acts button{flex:1}
+.alb{background:#ffc23dd9;color:#1b1f17;font-weight:700;border:0;border-radius:6px;padding:1px 6px;box-shadow:none}
+.alb::before{display:none}
+.vx{width:14px;height:14px;border-radius:50%;background:#ffc23d;border:2px solid #1b1f17}
 #app.fs{grid-template-rows:minmax(0,1fr)}
 #app.fs>header,#app.fs>#sheet{display:none}
 #app.fs #layerBtn{top:calc(env(safe-area-inset-top) + 10px)}
@@ -68,6 +79,13 @@ header h1 b{color:var(--orange)}
 <div id="map">
   <button class="ib" id="layerBtn">Topo</button>
   <button class="ib" id="fsBtn" aria-label="Full screen map">⛶ Full map</button>
+  <button class="ib" id="drawBtn">✎ Draw area</button>
+  <div id="drawBar">
+    <div id="drawStep1"><span id="drawTxt">Tap the map at each corner of the area.</span>
+      <div class="acts"><button class="ib" id="drawUndo">Undo</button><button class="ib" id="drawCancel">Cancel</button><button class="ib or" id="drawDone">Done</button></div></div>
+    <div id="drawStep2" hidden><input class="inp" id="drawName" placeholder="Name, e.g. Big Creek Hunting Club" maxlength="50">
+      <div class="acts"><button class="ib" id="drawBack">Back</button><button class="ib or" id="drawSave">Save area</button></div></div>
+  </div>
   <div id="fsBar">
     <div class="fsTop"><b id="fsWhen">–</b><span id="fsWind">–</span></div>
     <input type="range" id="fsSlider" min="0" max="167" value="0" aria-label="Forecast hour">
@@ -187,6 +205,8 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   <div class="pane" id="p-st">
     <div class="nudge" data-nudge hidden><span>Create a profile so your stands save to your account.</span><button class="ib or" data-go="me">Set up</button></div>
     <div class="best" id="bestNow"></div>
+    <h2>Hunting areas <small>tap ✎ Draw area on the map</small></h2>
+    <div class="stl" id="areaList"></div>
     <h2>Your stands <small>wind for the selected hour</small></h2>
     <div class="stl" id="standList"></div>
     <p class="note">For each stand, mark the directions deer come from (bedding, feeding, trails). A stand is <b style="color:var(--good)">good</b> when your scent blows away from all of them, <b style="color:var(--warn)">marginal</b> when it crosses one, and <b style="color:var(--bad)">bad</b> when it blows toward one. Under 3 mph is marked marginal because light wind swirls. The color bar shows every hour of the selected day, using the forecast for the pin.</p>
@@ -280,10 +300,12 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6
 
 // ---------- state (keys kept from first version so saved spots carry over) ----------
 let pos = store.get('hw_last', {lat:34.5, lon:-91.55});
-let stands = store.get('hw_spots', []).map(s => ({id:s.id||uid(), name:s.name, lat:s.lat, lon:s.lon, deer:s.deer||[], notes:s.notes||''}));
+let stands = store.get('hw_spots', []).map(s => ({...s, id:s.id||uid(), deer:s.deer||[], notes:s.notes||''}));
 let log = store.get('hw_log', []);
 let data = null, idx = 0, timer = null, satellite = store.get('hw_sat', true), openEd = null;
 const saveStands = (...changed) => { changed.forEach(st => { st.at = Date.now(); touch('s_' + st.id); }); store.set('hw_spots', stands); };
+let areas = store.get('hw_areas', []);
+const saveAreas = (...changed) => { changed.forEach(a => { a.at = Date.now(); touch('a_' + a.id); }); store.set('hw_areas', areas); };
 const saveLog = (...changed) => { changed.forEach(e => { e.at = Date.now(); touch('l_' + e.id); }); store.set('hw_log', log); };
 store.set('hw_spots', stands);
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
@@ -311,7 +333,8 @@ async function sb(path, opt = {}, auth = true){
   if (!r.ok) throw Object.assign(new Error((j && (j.msg || j.error_description || j.message || j.error)) || ('Error ' + r.status)), {status:r.status});
   return j;
 }
-const itemFor = k => k[0] === 's' ? stands.find(x => 's_' + x.id === k) : log.find(x => 'l_' + x.id === k);
+const listFor = k => k[0] === 's' ? stands : k[0] === 'a' ? areas : log;
+const itemFor = k => listFor(k).find(x => x.id === k.slice(2));
 function setSync(k, t){ syncState = {k, t}; drawAcct(); }
 const tableMissing = e => e.status === 404 || /huntwrx_data|schema cache|does not exist/i.test(e.message);
 async function pull(){
@@ -321,16 +344,17 @@ async function pull(){
     rem[r.key] = r; let o; try { o = JSON.parse(r.json); } catch(e){ continue; }
     const it = itemFor(r.key), localAt = it ? (it.at||0) : (dead[r.key]||0);
     if ((r.at||0) <= localAt) continue;
-    const list = r.key[0] === 's' ? stands : log;
+    const list = listFor(r.key);
     const i = list.findIndex(x => x.id === r.key.slice(2));
     if (o.deleted){ if (i >= 0) list.splice(i,1); dead[r.key] = r.at; }
     else { if (i >= 0) list[i] = o; else list.push(o); delete dead[r.key]; }
     got = true;
   }
   for (const it of stands) if (!rem['s_'+it.id] || (it.at||0) > rem['s_'+it.id].at) dirty.add('s_'+it.id);
+  for (const it of areas) if (!rem['a_'+it.id] || (it.at||0) > rem['a_'+it.id].at) dirty.add('a_'+it.id);
   for (const it of log) if (!rem['l_'+it.id] || (it.at||0) > rem['l_'+it.id].at) dirty.add('l_'+it.id);
   for (const k in dead) if (!rem[k] || dead[k] > rem[k].at) dirty.add(k);
-  if (got){ log.sort((a,b)=>b.ts-a.ts); store.set('hw_spots', stands); store.set('hw_log', log); store.set('hw_dead', dead); drawSpots(); render(); drawLog(); }
+  if (got){ log.sort((a,b)=>b.ts-a.ts); store.set('hw_spots', stands); store.set('hw_areas', areas); store.set('hw_log', log); store.set('hw_dead', dead); drawSpots(); drawAreas(); render(); drawLog(); }
   store.set('hw_dirty', [...dirty]);
 }
 async function flush(){
@@ -393,7 +417,7 @@ async function logOut(){
   if (!ok && dirty.size && !logoutSure){ logoutSure = true; amsg = `${dirty.size} change(s) haven't reached your account. Tap Log out again to log out anyway and lose them on this phone.`; return drawAcct(); }
   try { await sb('/auth/v1/logout', {method:'POST'}); } catch(e){}
   AUTH = null; saveAuth();
-  ['hw_spots','hw_log','hw_dead','hw_dirty'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
+  ['hw_spots','hw_areas','hw_log','hw_dead','hw_dirty'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
   location.reload();
 }
 function drawAcct(){
@@ -455,6 +479,7 @@ $('layerBtn').onclick = () => {
 const pin = L.marker([pos.lat, pos.lon], {icon:L.divIcon({className:'', html:'<div class="pin"></div>', iconSize:[22,22], iconAnchor:[11,11]}), draggable:true, zIndexOffset:1000}).addTo(map);
 const cone = L.polygon([], {color:'#ff6a13', weight:1, fillColor:'#ff6a13', fillOpacity:.22, interactive:false}).addTo(map);
 const arrows = L.layerGroup().addTo(map);
+const areaLayer = L.layerGroup().addTo(map);
 const standLayer = L.layerGroup().addTo(map);
 
 function setPos(lat, lon, recenter, reload = true){
@@ -466,7 +491,10 @@ function setPos(lat, lon, recenter, reload = true){
   if (reload) load(); else render();
 }
 const curStand = () => stands.find(s => s.id === $('spots').value);
-map.on('click', e => { $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng); });
+map.on('click', e => {
+  if (drawing){ drawPts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); drawPreview(); return; }
+  $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng);
+});
 pin.on('dragend', () => { const ll = pin.getLatLng(); $('spots').value=''; setPos(ll.lat, ll.lng); });
 
 function locate(quiet){
@@ -500,17 +528,102 @@ document.querySelector('.tabs').onclick = e => {
 // ---------- stands: save / pick ----------
 function drawSpots(){
   const v = $('spots').value;
-  $('spots').innerHTML = '<option value="">Stands…</option>' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
-  $('spots').value = stands.some(s=>s.id===v) ? v : '';
+  $('spots').innerHTML = '<option value="">Areas &amp; stands…</option>' +
+    (areas.length ? '<optgroup label="Hunting areas">' + areas.map(a=>`<option value="a:${esc(a.id)}">${esc(a.name)}</option>`).join('') + '</optgroup>' : '') +
+    (stands.length ? '<optgroup label="Stands">' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') + '</optgroup>' : '');
+  $('spots').value = [...$('spots').options].some(o=>o.value===v) ? v : '';
   $('lStand').innerHTML = '<option value="">Pin location</option>' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
 }
-$('spots').onchange = () => { const s = curStand(); if (s) setPos(s.lat, s.lon, true); };
+$('spots').onchange = () => {
+  const v = $('spots').value;
+  if (v.startsWith('a:')){ const a = areas.find(x => x.id === v.slice(2)); if (a) showArea(a); return; }
+  const s = curStand(); if (s) setPos(s.lat, s.lon, true);
+};
+
+// ---------- hunting areas (drawn boundaries) ----------
+let drawing = false, drawPts = [];
+const drawShape = L.polygon([], {color:'#ffc23d', weight:2, dashArray:'6 6', fillOpacity:.12, interactive:false}).addTo(map);
+const drawDots = L.layerGroup().addTo(map);
+function drawPreview(){
+  drawShape.setLatLngs(drawPts);
+  drawDots.clearLayers();
+  drawPts.forEach(p => drawDots.addLayer(L.marker(p, {interactive:false, icon:L.divIcon({className:'', html:'<div class="vx"></div>', iconSize:[14,14], iconAnchor:[7,7]})})));
+  $('drawTxt').textContent = drawPts.length < 3 ? `Tap the map at each corner of the area (${drawPts.length} so far, need 3+).` : `${drawPts.length} corners · about ${acres(drawPts).toFixed(1)} acres. Keep tapping or hit Done.`;
+  $('drawDone').disabled = drawPts.length < 3;
+}
+function setDrawing(on){
+  drawing = on; drawPts = []; drawPreview();
+  $('app').classList.toggle('drawing', on);
+  $('drawStep1').hidden = false; $('drawStep2').hidden = true;
+  if (on){ cone.setLatLngs([]); arrows.clearLayers(); } else render();
+}
+$('drawBtn').onclick = () => setDrawing(true);
+$('drawCancel').onclick = () => setDrawing(false);
+$('drawUndo').onclick = () => { drawPts.pop(); drawPreview(); };
+$('drawDone').onclick = () => { if (drawPts.length < 3) return; $('drawStep1').hidden = true; $('drawStep2').hidden = false; $('drawName').value = ''; $('drawName').focus(); };
+$('drawBack').onclick = () => { $('drawStep1').hidden = false; $('drawStep2').hidden = true; };
+$('drawSave').onclick = () => {
+  const a = {id:uid(), name:$('drawName').value.trim() || ('Area ' + (areas.length + 1)), pts:drawPts.slice()};
+  areas.push(a); saveAreas(a); setDrawing(false); drawAreas(); drawSpots();
+  $('spots').value = 'a:' + a.id; showArea(a);
+};
+function acres(pts){
+  if (pts.length < 3) return 0;
+  const lat0 = pts.reduce((t,p)=>t+p[0],0)/pts.length * Math.PI/180;
+  const xy = pts.map(p => [p[1]*111320*Math.cos(lat0), p[0]*110574]);
+  let a2 = 0; for (let i=0;i<xy.length;i++){ const [x1,y1]=xy[i], [x2,y2]=xy[(i+1)%xy.length]; a2 += x1*y2 - x2*y1; }
+  return Math.abs(a2)/2/4046.86;
+}
+function inside(pt, poly){
+  let c = false;
+  for (let i=0, j=poly.length-1; i<poly.length; j=i++){
+    const [yi,xi]=poly[i], [yj,xj]=poly[j];
+    if ((yi>pt[0]) !== (yj>pt[0]) && pt[1] < (xj-xi)*(pt[0]-yi)/(yj-yi)+xi) c = !c;
+  }
+  return c;
+}
+const center = pts => [pts.reduce((t,p)=>t+p[0],0)/pts.length, pts.reduce((t,p)=>t+p[1],0)/pts.length];
+function showArea(a){
+  const c = center(a.pts);
+  setPos(c[0], c[1], false);
+  map.fitBounds(L.latLngBounds(a.pts), {padding:[30,30], maxZoom:17});
+}
+function drawAreas(){
+  areaLayer.clearLayers();
+  for (const a of areas){
+    areaLayer.addLayer(L.polygon(a.pts, {color:'#ffc23d', weight:3, fillColor:'#ffc23d', fillOpacity:.08, interactive:false})
+      .bindTooltip(esc(a.name), {permanent:true, direction:'center', className:'alb'}));
+  }
+  const L2 = $('areaList');
+  L2.innerHTML = areas.length ? areas.map(a => {
+    const n = stands.filter(s => inside([s.lat, s.lon], a.pts)).length;
+    return `<div class="st" data-aid="${esc(a.id)}"><header><h3>${esc(a.name)}</h3><span class="mute" style="font-size:13px">${acres(a.pts).toFixed(0)} ac · ${n} stand${n===1?'':'s'}</span></header>
+      <div class="acts"><button class="ib" data-aa="show">Show on map</button><button class="ib" data-aa="ren">Rename</button><button class="ib" data-aa="del" style="color:var(--bad)">Delete</button></div>
+      <div class="ed" data-ren><input class="inp" value="${esc(a.name)}" data-af="name"></div></div>`;
+  }).join('') : '<p class="mute" style="margin:0;font-size:14px">No areas yet. Tap ✎ Draw area on the map, then tap the corners of your club or lease.</p>';
+}
+$('areaList').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const box = b.closest('[data-aid]'), a = areas.find(x => x.id === box.dataset.aid); if (!a) return;
+  if (b.dataset.aa === 'show'){ $('spots').value = 'a:' + a.id; showArea(a); }
+  if (b.dataset.aa === 'ren'){ box.querySelector('[data-ren]').classList.toggle('on'); box.querySelector('[data-af]').focus(); }
+  if (b.dataset.aa === 'del'){
+    if (b.dataset.sure){ areas = areas.filter(x => x !== a); kill('a_' + a.id); saveAreas(); drawAreas(); drawSpots(); }
+    else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
+  }
+};
+$('areaList').onchange = e => {
+  if (e.target.dataset.af !== 'name') return;
+  const a = areas.find(x => x.id === e.target.closest('[data-aid]').dataset.aid);
+  const v = e.target.value.trim(); if (!a || !v) return;
+  a.name = v; saveAreas(a); drawAreas(); drawSpots();
+};
 $('saveBtn').onclick = () => { $('saveBox').classList.toggle('on'); $('saveName').value=''; $('saveName').focus(); };
 $('saveX').onclick = () => $('saveBox').classList.remove('on');
 $('saveOk').onclick = () => {
   const name = $('saveName').value.trim() || ('Stand ' + (stands.length+1));
   const s = {id:uid(), name, lat:pos.lat, lon:pos.lon, deer:[], notes:''};
-  stands.push(s); saveStands(s); drawSpots();
+  stands.push(s); saveStands(s); drawSpots(); drawAreas();
   $('spots').value = s.id; $('saveBox').classList.remove('on');
   openEd = s.id; showTab('st'); render();
 };
@@ -731,9 +844,9 @@ $('standList').onclick = e => {
   const a = b.dataset.a;
   if (a === 'go'){ $('spots').value = st.id; setPos(st.lat, st.lon, true, false); }
   if (a === 'ed'){ openEd = openEd === st.id ? null : st.id; render(); }
-  if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(st); render(); }
+  if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(st); render(); drawAreas(); }
   if (a === 'del'){
-    if (b.dataset.sure){ stands = stands.filter(s => s !== st); kill('s_' + st.id); saveStands(); drawSpots(); render(); }
+    if (b.dataset.sure){ stands = stands.filter(s => s !== st); kill('s_' + st.id); saveStands(); drawSpots(); render(); drawAreas(); }
     else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
   }
 };
@@ -861,6 +974,7 @@ window.addEventListener('keydown', e => {
 });
 
 drawSpots();
+drawAreas();
 drawAcct();
 setPos(pos.lat, pos.lon);   // show the last spot right away…
 locate(true);               // …then jump to where you are
