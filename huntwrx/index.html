@@ -61,7 +61,7 @@ header h1 b{color:var(--orange)}
 
 <style>
 #sheet{background:var(--panel);border-top:1px solid var(--line);padding:0 12px calc(env(safe-area-inset-bottom) + 10px);max-height:60dvh;overflow-y:auto}
-.tabs{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--panel);padding:8px 0}
+.tabs{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--panel);padding:8px 0}
 .tabs button{height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mute);font-weight:600}
 .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .pane{display:none}.pane.on{display:block}
@@ -85,6 +85,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
     <button class="on" data-p="wx">Weather</button>
     <button data-p="st">Stands</button>
     <button data-p="lg">Log</button>
+    <button data-p="me" id="meTab">Profile</button>
   </div>
 
   <div id="saveBox"><input class="inp" id="saveName" placeholder="Stand name, e.g. North ridge box" maxlength="40"><button class="ib or" id="saveOk">Save</button><button class="ib" id="saveX">✕</button></div>
@@ -168,6 +169,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   .best b{color:var(--good)}
   </style>
   <div class="pane" id="p-st">
+    <div class="nudge" data-nudge hidden><span>Create a profile so your stands save to your account.</span><button class="ib or" data-go="me">Set up</button></div>
     <div class="best" id="bestNow"></div>
     <h2>Your stands <small>wind for the selected hour</small></h2>
     <div class="stl" id="standList"></div>
@@ -198,6 +200,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   #bk{display:none;margin-top:8px}#bk.on{display:grid;gap:6px}
   </style>
   <div class="pane" id="p-lg">
+    <div class="nudge" data-nudge hidden><span>Create a profile so your log saves to your account.</span><button class="ib or" data-go="me">Set up</button></div>
     <form class="form" id="logForm">
       <div class="seg" id="lType"><button type="button" class="on">Sighting</button><button type="button">Trail cam</button><button type="button">Harvest</button></div>
       <div class="row">
@@ -225,6 +228,16 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
     </div>
     <div id="entries"></div>
   </div>
+
+  <!-- ===== PROFILE ===== -->
+  <style>
+  .acct{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:10px}
+  .acct h3{margin:0;font-size:20px;font-family:"Barlow Condensed",sans-serif}
+  .acct label{font-size:12px;color:var(--mute);display:grid;gap:3px}
+  .sync{font-size:14px}.sync.ok{color:var(--good)}.sync.warn{color:var(--warn)}
+  .nudge{background:var(--bg);border:1px solid var(--orange);border-radius:12px;padding:10px;font-size:14px;margin-bottom:8px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+  </style>
+  <div class="pane" id="p-me"><div class="acct" id="acct"></div></div>
 </section>
 </div>
 
@@ -253,9 +266,152 @@ let pos = store.get('hw_last', {lat:34.5, lon:-91.55});
 let stands = store.get('hw_spots', []).map(s => ({id:s.id||uid(), name:s.name, lat:s.lat, lon:s.lon, deer:s.deer||[], notes:s.notes||''}));
 let log = store.get('hw_log', []);
 let data = null, idx = 0, timer = null, satellite = store.get('hw_sat', true), openEd = null;
-const saveStands = () => store.set('hw_spots', stands);
-const saveLog = () => store.set('hw_log', log);
-saveStands();
+const saveStands = (...changed) => { changed.forEach(st => { st.at = Date.now(); touch('s_' + st.id); }); store.set('hw_spots', stands); };
+const saveLog = (...changed) => { changed.forEach(e => { e.at = Date.now(); touch('l_' + e.id); }); store.set('hw_log', log); };
+store.set('hw_spots', stands);
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
+
+// ---------- account + sync (same Supabase project and logins as Golf Caddy; HuntWrx data in its own table) ----------
+const SB = {url:'https://wefsaiqskocfpqsaqkgh.supabase.co', key:'sb_publishable_A5w4fd2z8iIiqX-JW4M6yw_Dn34wgqq', table:'/rest/v1/huntwrx_data'};
+let AUTH = store.get('hw_auth', null), dirty = new Set(store.get('hw_dirty', [])), dead = store.get('hw_dead', {});
+let syncState = {k:'', t:''}, syncTimer = null, flushing = null, amode = 'signup', amsg = '', abusy = false, lastSync = 0;
+function touch(k){ dirty.add(k); store.set('hw_dirty', [...dirty]); queueSync(); }
+function kill(k){ dead[k] = Date.now(); store.set('hw_dead', dead); touch(k); }
+function queueSync(){ clearTimeout(syncTimer); if (AUTH) syncTimer = setTimeout(flush, 1500); }
+function saveAuth(){ store.set('hw_auth', AUTH); }
+function setAuth(j, uname){ const u = j.user || {}; AUTH = {access_token:j.access_token, refresh_token:j.refresh_token, expires_at:j.expires_at || Math.floor(Date.now()/1000) + (j.expires_in||3600), id:u.id || (AUTH&&AUTH.id), email:u.email || (AUTH&&AUTH.email), username:(u.user_metadata&&u.user_metadata.username) || uname || (AUTH&&AUTH.username) || ''}; saveAuth(); }
+async function sb(path, opt = {}, auth = true){
+  const h = {apikey:SB.key, 'Content-Type':'application/json', ...(opt.headers||{})};
+  if (auth && AUTH){
+    if (AUTH.expires_at*1000 < Date.now() + 60000){
+      const r = await fetch(SB.url + '/auth/v1/token?grant_type=refresh_token', {method:'POST', headers:{apikey:SB.key, 'Content-Type':'application/json'}, body:JSON.stringify({refresh_token:AUTH.refresh_token})});
+      if (!r.ok){ AUTH = null; saveAuth(); amode = 'login'; amsg = 'Your login expired. Log in again; your changes are kept on this phone until then.'; drawAcct(); throw new Error('expired'); }
+      setAuth(await r.json());
+    }
+    h.Authorization = 'Bearer ' + AUTH.access_token;
+  }
+  const r = await fetch(SB.url + path, {...opt, headers:h}); const t = await r.text(); let j = null; try { j = t ? JSON.parse(t) : null; } catch(e){}
+  if (!r.ok) throw Object.assign(new Error((j && (j.msg || j.error_description || j.message || j.error)) || ('Error ' + r.status)), {status:r.status});
+  return j;
+}
+const itemFor = k => k[0] === 's' ? stands.find(x => 's_' + x.id === k) : log.find(x => 'l_' + x.id === k);
+function setSync(k, t){ syncState = {k, t}; drawAcct(); }
+const tableMissing = e => e.status === 404 || /huntwrx_data|schema cache|does not exist/i.test(e.message);
+async function pull(){
+  const rows = await sb(SB.table + '?select=key,json,at') || [];
+  const rem = {}; let got = false;
+  for (const r of rows){
+    rem[r.key] = r; let o; try { o = JSON.parse(r.json); } catch(e){ continue; }
+    const it = itemFor(r.key), localAt = it ? (it.at||0) : (dead[r.key]||0);
+    if ((r.at||0) <= localAt) continue;
+    const list = r.key[0] === 's' ? stands : log;
+    const i = list.findIndex(x => x.id === r.key.slice(2));
+    if (o.deleted){ if (i >= 0) list.splice(i,1); dead[r.key] = r.at; }
+    else { if (i >= 0) list[i] = o; else list.push(o); delete dead[r.key]; }
+    got = true;
+  }
+  for (const it of stands) if (!rem['s_'+it.id] || (it.at||0) > rem['s_'+it.id].at) dirty.add('s_'+it.id);
+  for (const it of log) if (!rem['l_'+it.id] || (it.at||0) > rem['l_'+it.id].at) dirty.add('l_'+it.id);
+  for (const k in dead) if (!rem[k] || dead[k] > rem[k].at) dirty.add(k);
+  if (got){ log.sort((a,b)=>b.ts-a.ts); store.set('hw_spots', stands); store.set('hw_log', log); store.set('hw_dead', dead); drawSpots(); render(); drawLog(); }
+  store.set('hw_dirty', [...dirty]);
+}
+async function flush(){
+  if (!AUTH) return false;
+  if (flushing) return flushing;
+  flushing = (async () => {
+    try {
+      const keys = [...dirty];
+      if (keys.length){
+        const rows = keys.map(k => { const it = itemFor(k); if (it && !it.at) it.at = Date.now();
+          return {user_id:AUTH.id, key:k, json:JSON.stringify(it || {deleted:true}), at: it ? it.at : (dead[k] || Date.now())}; });
+        await sb(SB.table + '?on_conflict=user_id,key', {method:'POST', headers:{Prefer:'resolution=merge-duplicates,return=minimal'}, body:JSON.stringify(rows)});
+        keys.forEach(k => dirty.delete(k)); store.set('hw_dirty', [...dirty]);
+      }
+      lastSync = Date.now(); setSync('ok', 'Everything is saved to your account');
+      return true;
+    } catch(e){
+      if (e.message !== 'expired') setSync('warn', tableMissing(e) ? 'Account storage isn\'t set up yet (huntwrx_data table). Your data is kept on this phone.' : 'Not saved yet (' + (navigator.onLine ? e.message : 'no signal') + '). Kept on this phone; will retry.');
+      return false;
+    }
+  })();
+  const mine = flushing;
+  mine.then(() => { if (flushing === mine) flushing = null; });
+  return mine;
+}
+async function syncAll(){
+  if (!AUTH) return;
+  setSync('', 'Syncing…');
+  try { await pull(); await flush(); }
+  catch(e){ if (e.message !== 'expired') setSync('warn', tableMissing(e) ? 'Account storage isn\'t set up yet (huntwrx_data table). Your data is kept on this phone.' : 'Offline. Your data is kept on this phone and syncs when you have signal.'); }
+}
+document.addEventListener('visibilitychange', () => { if (!AUTH) return; if (document.hidden) flush(); else if (Date.now() - lastSync > 60000) syncAll(); });
+window.addEventListener('online', syncAll);
+
+async function signUp(){
+  const uname = ($('a_user').value||'').trim().toLowerCase(), em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'';
+  if (!/^[a-z0-9_]{3,20}$/.test(uname)){ amsg = 'Username: 3–20 letters, numbers or _.'; return drawAcct(); }
+  if (!/^\S+@\S+\.\S+$/.test(em)){ amsg = 'Enter a valid email.'; return drawAcct(); }
+  if (pw.length < 8){ amsg = 'Password needs at least 8 characters.'; return drawAcct(); }
+  abusy = true; amsg = 'Creating your profile…'; drawAcct();
+  try {
+    const taken = await sb('/rest/v1/profiles?select=id&username=eq.' + encodeURIComponent(uname), {}, false);
+    if (taken && taken.length){ amsg = 'That username is taken.'; abusy = false; return drawAcct(); }
+    const j = await sb('/auth/v1/signup', {method:'POST', body:JSON.stringify({email:em, password:pw, data:{username:uname}})}, false);
+    abusy = false;
+    if (j && j.access_token){ setAuth(j, uname); amsg = ''; drawAcct(); syncAll(); }
+    else { amode = 'login'; amsg = 'Check your email to confirm your profile, then log in.'; drawAcct(); }
+  } catch(e){ abusy = false; amsg = /already/i.test(e.message) ? 'That email already has an account (maybe from Golf Caddy). Log in instead.' : /database error/i.test(e.message) ? 'That username is taken.' : 'Couldn\'t create the profile: ' + e.message; drawAcct(); }
+}
+async function logIn(){
+  const em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'';
+  if (!em || !pw){ amsg = 'Enter your email and password.'; return drawAcct(); }
+  abusy = true; amsg = 'Logging in…'; drawAcct();
+  try { const j = await sb('/auth/v1/token?grant_type=password', {method:'POST', body:JSON.stringify({email:em, password:pw})}, false); setAuth(j); abusy = false; amsg = ''; drawAcct(); syncAll(); }
+  catch(e){ abusy = false; amsg = /invalid/i.test(e.message) ? 'Wrong email or password.' : /confirm/i.test(e.message) ? 'Confirm your email first, then log in.' : 'Couldn\'t log in: ' + e.message; drawAcct(); }
+}
+let logoutSure = false;
+async function logOut(){
+  const ok = await flush();
+  if (!ok && dirty.size && !logoutSure){ logoutSure = true; amsg = `${dirty.size} change(s) haven't reached your account. Tap Log out again to log out anyway and lose them on this phone.`; return drawAcct(); }
+  try { await sb('/auth/v1/logout', {method:'POST'}); } catch(e){}
+  AUTH = null; saveAuth();
+  ['hw_spots','hw_log','hw_dead','hw_dirty'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
+  location.reload();
+}
+function drawAcct(){
+  document.querySelectorAll('[data-nudge]').forEach(n => n.hidden = !!AUTH);
+  $('meTab').textContent = AUTH ? '@' + (AUTH.username || 'me') : 'Profile';
+  const nS = stands.length, nL = log.length;
+  if (AUTH){
+    $('acct').innerHTML = `<h3>@${esc(AUTH.username || 'hunter')}</h3>
+      <span class="mute">${esc(AUTH.email || '')}</span>
+      <span class="sync ${syncState.k}">${esc(syncState.t || 'Ready')}${dirty.size ? ` · ${dirty.size} change${dirty.size>1?'s':''} waiting` : ''}</span>
+      <span class="mute" style="font-size:14px">${nS} stand${nS===1?'':'s'} · ${nL} log entr${nL===1?'y':'ies'}. Saved to your account, so they come back after you close the app, clear Safari or switch phones.</span>
+      <div class="acts"><button class="ib or" id="aSync">Sync now</button><button class="ib" id="aOut">Log out</button></div>
+      ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}`;
+    return;
+  }
+  $('acct').innerHTML = `<h3>${amode==='signup' ? 'Create your profile' : 'Log in'}</h3>
+    <span class="mute" style="font-size:14px">Saves your stands and every log entry to your account, so nothing is lost when you close the app or get a new phone. Already have a Golf Caddy account? Log in with the same email and password.</span>
+    <div class="seg" style="grid-template-columns:1fr 1fr"><button type="button" data-am="signup" class="${amode==='signup'?'on':''}">Sign up</button><button type="button" data-am="login" class="${amode==='login'?'on':''}">Log in</button></div>
+    <form id="aForm" autocomplete="on" style="display:grid;gap:8px">
+      ${amode==='signup' ? '<label>Username<input class="inp" id="a_user" autocomplete="username" autocapitalize="none" placeholder="e.g. hhhunter"></label>' : ''}
+      <label>Email<input class="inp" id="a_email" type="email" autocomplete="email" autocapitalize="none"></label>
+      <label>Password<input class="inp" id="a_pass" type="password" autocomplete="${amode==='signup'?'new-password':'current-password'}" placeholder="${amode==='signup'?'8+ characters':''}"></label>
+      <button class="ib or" type="submit" ${abusy?'disabled':''} style="height:44px">${amode==='signup' ? 'Create profile' : 'Log in'}</button>
+    </form>
+    ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}
+    <span class="mute" style="font-size:13px">${nS} stand${nS===1?'':'s'} and ${nL} log entr${nL===1?'y':'ies'} on this phone will be added to your profile when you sign in.</span>`;
+}
+$('acct').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.am){ amode = b.dataset.am; amsg = ''; drawAcct(); }
+  if (b.id === 'aSync') syncAll();
+  if (b.id === 'aOut') logOut();
+});
+$('acct').addEventListener('submit', e => { e.preventDefault(); amode === 'signup' ? signUp() : logIn(); });
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) showTab(g.dataset.go); });
 
 // ---------- wind verdict ----------
 // deer: list of bearings (deg) from the stand toward where deer come from
@@ -327,7 +483,7 @@ $('saveX').onclick = () => $('saveBox').classList.remove('on');
 $('saveOk').onclick = () => {
   const name = $('saveName').value.trim() || ('Stand ' + (stands.length+1));
   const s = {id:uid(), name, lat:pos.lat, lon:pos.lon, deer:[], notes:''};
-  stands.push(s); saveStands(); drawSpots();
+  stands.push(s); saveStands(s); drawSpots();
   $('spots').value = s.id; $('saveBox').classList.remove('on');
   openEd = s.id; showTab('st'); render();
 };
@@ -542,21 +698,21 @@ $('standList').onclick = e => {
   if (b.dataset.b !== undefined){
     const v = +b.dataset.b;
     st.deer = st.deer.includes(v) ? st.deer.filter(x=>x!==v) : [...st.deer, v];
-    saveStands(); render(); return;
+    saveStands(st); render(); return;
   }
   const a = b.dataset.a;
   if (a === 'go'){ $('spots').value = st.id; setPos(st.lat, st.lon, true, false); }
   if (a === 'ed'){ openEd = openEd === st.id ? null : st.id; render(); }
-  if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(); render(); }
+  if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(st); render(); }
   if (a === 'del'){
-    if (b.dataset.sure){ stands = stands.filter(s => s !== st); saveStands(); drawSpots(); render(); }
+    if (b.dataset.sure){ stands = stands.filter(s => s !== st); kill('s_' + st.id); saveStands(); drawSpots(); render(); }
     else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
   }
 };
 $('standList').onchange = e => {
   const f = e.target.dataset.f; if (!f) return;
   const st = stands.find(s => s.id === e.target.closest('.st').dataset.id);
-  st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(); drawSpots(); render();
+  st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(st); drawSpots(); render();
 };
 
 // ---------- log ----------
@@ -593,7 +749,7 @@ $('logForm').onsubmit = async e => {
   $('lSave').disabled = true; $('lMsg').textContent = 'Getting the weather for that time…';
   try { ent.wx = await weatherAt(lat, lon, ts); $('lMsg').textContent = 'Logged.'; }
   catch(err){ $('lMsg').textContent = 'Logged without weather (no signal). Tap "Add weather" on it later.'; }
-  log.unshift(ent); log.sort((a,b)=>b.ts-a.ts); saveLog();
+  log.unshift(ent); log.sort((a,b)=>b.ts-a.ts); saveLog(ent);
   $('lSave').disabled = false; $('lNotes').value = ''; $('lBucks').value = 0; $('lDoes').value = 0; $('lOther').value = 0; $('lWhen').value = localInput(new Date());
   drawLog();
 };
@@ -616,12 +772,12 @@ $('entries').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const ent = log.find(x => x.id === b.closest('.ent').dataset.id); if (!ent) return;
   if (b.dataset.a === 'del'){
-    if (b.dataset.sure){ log = log.filter(x => x !== ent); saveLog(); drawLog(); }
+    if (b.dataset.sure){ log = log.filter(x => x !== ent); kill('l_' + ent.id); saveLog(); drawLog(); }
     else { b.dataset.sure = 1; b.textContent = 'Delete?'; }
   }
   if (b.dataset.a === 'wx'){
     b.textContent = '…';
-    try { ent.wx = await weatherAt(ent.lat, ent.lon, ent.ts); saveLog(); drawLog(); } catch(err){ b.textContent = 'No signal'; }
+    try { ent.wx = await weatherAt(ent.lat, ent.lon, ent.ts); saveLog(ent); drawLog(); } catch(err){ b.textContent = 'No signal'; }
   }
 };
 
@@ -662,9 +818,10 @@ $('bkLoad').onclick = () => {
     const j = JSON.parse($('bkTxt').value);
     if (!Array.isArray(j.stands) || !Array.isArray(j.log)) throw 0;
     const sIds = new Set(stands.map(s=>s.id)), lIds = new Set(log.map(e=>e.id));
-    j.stands.forEach(s => { if (!sIds.has(s.id)) stands.push({deer:[], notes:'', ...s}); });
-    j.log.forEach(e => { if (!lIds.has(e.id)) log.push(e); });
-    log.sort((a,b)=>b.ts-a.ts); saveStands(); saveLog(); drawSpots(); drawLog(); render();
+    const ns = [], nl = [];
+    j.stands.forEach(s => { if (!sIds.has(s.id)){ const x = {deer:[], notes:'', ...s}; stands.push(x); ns.push(x); } });
+    j.log.forEach(e => { if (!lIds.has(e.id)){ log.push(e); nl.push(e); } });
+    log.sort((a,b)=>b.ts-a.ts); saveStands(...ns); saveLog(...nl); drawSpots(); drawLog(); render();
     $('bkMsg').textContent = `Restored. ${stands.length} stands, ${log.length} entries.`;
   } catch(e){ $('bkMsg').textContent = "That doesn't look like a HuntWrx backup."; }
 };
@@ -675,7 +832,9 @@ window.addEventListener('keydown', e => {
 });
 
 drawSpots();
+drawAcct();
 setPos(pos.lat, pos.lon);
+if (AUTH) syncAll();
 }
 </script>
 </body>
