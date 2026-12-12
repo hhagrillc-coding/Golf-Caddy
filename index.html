@@ -353,7 +353,7 @@ function drawMap(){if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);con
  if(TGT){dot(TGT,'#ff4fd8',7);const line=[];const fr=shotFrom(r,h);if(fr)line.push([fr.lat,fr.lon]);line.push([TGT.lat,TGT.lon]);if(g)line.push([g.lat,g.lon]);if(line.length>1)L.polyline(line,{color:'#fff',weight:2,interactive:false}).addTo(MLAYER)}}
 function shotFrom(r,h){if(gpsOn())return POS;const c=courseOf(r);const t=c&&c.teePos&&c.teePos[hk(h)];if(t&&!h.shots.length)return t;return null}
 function toTarget(r,h,t){const from=shotFrom(r,h);if(!from||!t)return null;const cl=clubs();if(!cl.length)return null;const d=R(yd(from,t));const p=plays(d,r,h);
- const club=fit(cl,p.yds,'total');const g=greenOf(r,h);const left=g?R(yd(t,g)):null;return{d,p:p.yds,club,left,leftClub:left!=null&&left>15?fit(cl,left):null}}
+ const club=fit(cl,p.yds,'total');const pct=p.yds<club.carry-3?Math.max(20,R(p.yds/club.carry*100)):null;const g=greenOf(r,h);const left=g?R(yd(t,g)):null;return{d,p:p.yds,club,pct,left,leftClub:left!=null&&left>15?fit(cl,left):null}}
 function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);if(!c)return;c.greens=c.greens||{};
  if(MMODE==='target'){TGT=p}
  else if(MMODE==='green'){c.greens[hk(h)]={...(c.greens[hk(h)]||{}),lat:p.lat,lon:p.lon,src:'you'};changed('c_'+c.id);MMODE='target'}
@@ -361,7 +361,7 @@ function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r
  else if(MMODE==='hazard'){c.hazards=c.hazards||{};(c.hazards[hk(h)]=c.hazards[hk(h)]||[]).push({t:HZPICK,lat:p.lat,lon:p.lon});changed('c_'+c.id);MMODE='target'}
  drawMap();mapInfo()}
 function mapInfo(){const r=cur();const el=$('#mapinfo');if(!r||!el)return;const h=hole(r);const g=greenOf(r,h);const c=courseOf(r);
- let ro='';if(TGT){const tt=toTarget(r,h,TGT);const a=tt?tt.d:null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>${tt?`<p style="margin:0 0 8px">To that spot plays <b class="num" style="font-size:20px">${tt.p}</b> → <b>${esc(tt.club.name)}</b> (${esc(CD(tt.club))})${tt.left!=null?` · leaves ${tt.left}${tt.leftClub?' = '+esc(tt.leftClub.name):''}`:''}</p><button class="btn pri" data-act="aimhere">Aim here — use this club</button>`:''}`}
+ let ro='';if(TGT){const tt=toTarget(r,h,TGT);const a=tt?tt.d:null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>${tt?`<p style="margin:0 0 8px">To that spot plays <b class="num" style="font-size:20px">${tt.p}</b> → <b>${esc(tt.club.name)}</b>${tt.pct?` at <b class="num" style="font-size:20px">${tt.pct}%</b> (full swing: ${esc(CD(tt.club))})`:` (${esc(CD(tt.club))})`}${tt.left!=null?` · leaves ${tt.left}${tt.leftClub?' = '+esc(tt.leftClub.name):''}`:''}</p><button class="btn pri" data-act="aimhere">Aim here — use this club</button>`:''}`}
  const modes=[['target','Measure'],['green','Green center'],['front','Front'],['back','Back'],['hazard','Hazard']];
  el.innerHTML=`${IN_CLAUDE?'<p class="note" style="margin-top:0">Satellite imagery loads in the app on your phone — the preview inside Claude blocks it.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
   ${ro||`<p class="note" style="margin-top:0">${MMODE==='target'?'Tap where you want the ball to finish — I’ll give you the yardage and the club.':'Tap the map where it is.'}</p>`}
@@ -475,7 +475,7 @@ function holePlan(c,h,skipId){const cl=clubs();if(!cl.length||!h.yards)return nu
  const shortC=cl[cl.length-1],fullMin=shortC.carry;const isW=x=>order(x)>=40&&order(x)<50;
  const fav=cl.reduce((a,x)=>Math.abs(x.carry-100)<Math.abs(a.carry-100)?x:a,cl[0]);
  const up=planOf(c,hk(h));const userClub=up.club&&cl.find(x=>x.name===up.club);let teeClub,tee,plan;
- const into=L=>L<Math.round(fullMin*0.75)?`a partial ${shortC.name}`:fit(cl,L).name;
+ const into=L=>L<shortC.carry-3?`${shortC.name} at ${Math.max(20,R(L/shortC.carry*100))}%`:fit(cl,L).name;
  if(h.par===3){teeClub=userClub||fit(cl,y);tee=teeClub.name;plan=h.hcp<=6?'Center of the green, two putts.':(isW(teeClub)||teeClub.carry<=fav.carry+25)?'Birdie hole — attack the pin.':'Middle of the green.'}
  else if(h.par===4){const dL=y-long.total;
   if(userClub){teeClub=userClub;const L=y-teeClub.total;tee=teeClub===long?long.name:`${teeClub.name} to ~${Math.max(0,R(L))}`;plan=L>15?`~${R(L)} left = ${into(L)}.`:'Green is in range.'}
@@ -501,12 +501,12 @@ function advise(r,h){
  const long=cl[0],short=cl[cl.length-1];const P=p.yds;
  const plan=planOf(courseOf(r),hk(h));out.trouble=plan.trouble||'';const pc=first&&plan.club&&cl.find(c=>c.name===plan.club);
  const gp=!pc&&first&&h.par>=4?holePlan(courseOf(r),h,r.id):null;const tt=h.aim?toTarget(r,h,h.aim):null;
- if(tt){out.club=tt.club;out.target=true;out.why=`To your target: ${tt.d} yds, plays ${tt.p} — ${tt.club.name}: ${CD(tt.club)}.${tt.left!=null?` Leaves ~${tt.left}${tt.leftClub?' = '+tt.leftClub.name:''}.`:''}`}
+ if(tt){out.club=tt.club;out.target=true;out.why=`To your target: ${tt.d} yds, plays ${tt.p} — ${tt.pct?`${tt.club.name} at ${tt.pct}% (full swing ${CD(tt.club)})`:`${tt.club.name}: ${CD(tt.club)}`}.${tt.left!=null?` Leaves ~${tt.left}${tt.leftClub?' = '+tt.leftClub.name:''}.`:''}`}
  else if(pc){out.club=pc;out.why=`Your plan here: ${pc.name} off the tee — ${CD(pc)}, leaving ~${Math.max(0,P-pc.total)} in.`}
  else if(gp&&gp.teeClub){out.club=gp.teeClub;out.why=`Game plan: ${gp.tee} — ${CD(gp.teeClub)}.`}
  else if(first&&h.par>=4&&P>=long.total-5){out.club=long;out.why=`Tee shot — ${long.name}: ${CD(long)}, leaving roughly ${Math.max(0,P-long.total)} in.`}
  else if(!first&&P>long.total+15){const w=cl.reduce((a,c)=>Math.abs(c.carry-100)<Math.abs(a.carry-100)?c:a,cl[0]);const c=fit(cl,P-w.carry,'total');out.club=c;out.why=`Can’t reach. Lay up with ${c.name} — ${CD(c)} — to leave ~${Math.max(0,P-c.total)}, a full ${w.name}.`}
- else if(P<short.carry-5){out.club=short;const pct=Math.max(30,Math.min(95,R(P/short.carry*20)*5));out.why=`Inside a full ${short.name} (${CD(short)}). About a ${pct}% swing.`}
+ else if(P<short.carry-5){out.club=short;const pct=Math.max(20,R(P/short.carry*100));out.why=`${short.name} at ${pct}% — full swing is ${CD(short)}.`}
  else{const c=fit(cl,P);out.club=c;out.why=`${c.name}: ${CD(c)}${c.carry<P?` — a full, committed swing gets there`:''}.`;
   const i=cl.indexOf(c);if(+S.profile.hi>=10&&i>0&&c.carry-P<=3)out.why+=` You’re between clubs; most misses come up short, so trust ${c.name} or take ${cl[i-1].name} smooth.`}
  if(Math.abs(p.cross)>=4){const off=R(Math.abs(p.cross)*Math.max(P,60)/150);out.aim=`Crosswind ${p.cross>0?'right-to-left':'left-to-right'}: aim about ${off} yds ${p.cross>0?'right':'left'} of target.`}
