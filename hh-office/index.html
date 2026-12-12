@@ -80,6 +80,7 @@ td.n,th.n{text-align:right}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
 .locked{opacity:.55;pointer-events:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{flex:1;border:0;background:var(--bg);color:var(--ink);font:inherit;font-weight:700;padding:10px 14px}.seg button.on{background:var(--green2);color:#fff}
 .jobbar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--soft);border-radius:10px;padding:10px 12px;margin:6px 0 10px}
 .card.submitted{border-color:var(--green2);background:var(--soft)}
 .invdoc{background:#fff;color:#111;border:1px solid var(--line);border-radius:var(--radius);padding:18px;font-size:14px}
@@ -1185,14 +1186,19 @@ async function openBuilder(existing){
     terms:INV.company?.terms||"Net 15",
     lines:existing?JSON.parse(JSON.stringify(existing.lines||[])):[],
     surchargePct:existing&&Number(existing.subtotal)?r2(Number(existing.surcharge)/Number(existing.subtotal)*100):0,
-    adjustments:Number(existing?.adjustments)||0,
+    adjMode:existing?.adj_mode||"percent",
+    adjValue:existing?(existing.adj_value!=null?Number(existing.adj_value):Math.abs(Number(existing.adjustments)||0)):0,
+    adjSign:existing?(existing.adj_sign!=null?Number(existing.adj_sign):((Number(existing.adjustments)||0)<0?-1:1)):-1,
+    adjLabel:existing?.adj_label||"",
     notes:existing?.notes||"",
     candidates:null
   };
   const r=INV.rates.find(r=>r.customer===B.customer&&(r.job||"")===(B.job||""));
   if(r) B.rateId=r.id;
+  if(existing && existing.adj_mode==null && Number(existing.adjustments)) B.adjMode="dollar";
   renderBuilder();
 }
+function applyRateDeduct(B,r){ if(!r) return; if(Number(r.deduct_pct)){ B.adjMode="percent"; B.adjValue=Number(r.deduct_pct); B.adjSign=-1; B.adjLabel=r.deduct_label||"Deduction"; } }
 function curRate(){ return INV.rates.find(r=>r.id===INV.B.rateId)||null; }
 async function pullLoads(){
   const B=INV.B; if(!B.customer) return toast("Pick a customer first");
@@ -1226,17 +1232,20 @@ function addPicked(){
 function totals(B){
   const sub=r2(B.lines.reduce((a,l)=>a+r2(Number(l.qty)*Number(l.rate)),0));
   const sur=r2(sub*(Number(B.surchargePct)||0)/100);
-  return { sub, sur, total:r2(sub+sur+(Number(B.adjustments)||0)) };
+  const val=Number(B.adjValue)||0;
+  const adjAbs = B.adjMode==="percent" ? r2((sub+sur)*val/100) : r2(val);
+  const adj = r2((B.adjSign<0?-1:1)*adjAbs);
+  return { sub, sur, adj, total:r2(sub+sur+adj) };
 }
 function renderBuilder(){
   const B=INV.B; INV.view="builder";
   const customers=[...new Set([...(S.customers||[]).filter(c=>c.active).map(c=>c.name),...INV.rates.map(r=>r.customer)])];
   const custSel=h("select",{onchange:e=>{ B.customer=e.target.value; B.job=""; B.rateId=null; B.candidates=null;
-      const only=INV.rates.filter(r=>r.customer===B.customer); if(only.length===1){ B.rateId=only[0].id; B.job=only[0].job||""; B.surchargePct=Number(only[0].fuel_surcharge_pct)||0; } renderBuilder(); }},
+      const only=INV.rates.filter(r=>r.customer===B.customer); if(only.length===1){ B.rateId=only[0].id; B.job=only[0].job||""; B.surchargePct=Number(only[0].fuel_surcharge_pct)||0; applyRateDeduct(B,only[0]); } renderBuilder(); }},
     h("option",{value:""},"Customer…"),customers.map(c=>h("option",{value:c,selected:B.customer===c},c)),
     B.customer&&!customers.includes(B.customer)?h("option",{value:B.customer,selected:true},B.customer):null);
   const jobs=INV.rates.filter(r=>r.customer===B.customer);
-  const jobSel=h("select",{onchange:e=>{ const r=INV.rates.find(r=>r.id===e.target.value); B.rateId=r?.id||null; B.job=r?.job||""; B.surchargePct=Number(r?.fuel_surcharge_pct)||0; B.candidates=null; renderBuilder(); }},
+  const jobSel=h("select",{onchange:e=>{ const r=INV.rates.find(r=>r.id===e.target.value); B.rateId=r?.id||null; B.job=r?.job||""; B.surchargePct=Number(r?.fuel_surcharge_pct)||0; applyRateDeduct(B,r); B.candidates=null; renderBuilder(); }},
     h("option",{value:""},"All jobs / pick rate…"),jobs.map(r=>h("option",{value:r.id,selected:B.rateId===r.id},(r.job||"(any job)")+" – $"+r.rate+"/"+r.unit+(Number(r.fuel_surcharge_pct)?" +"+r.fuel_surcharge_pct+"% fuel":""))));
   const inp=(k,type="date")=>h("input",{type,value:B[k]??"",onchange:e=>{ B[k]=e.target.value; }});
   const T=totals(B);
@@ -1287,23 +1296,35 @@ function renderBuilder(){
       h("p",{class:"muted"},"Percent of the hauling subtotal ("+money(T.sub)+"). Shows as its own line on the invoice.")),
     h("div",{class:"card"},
       h("div",{class:"row"},h("div",{},h("label",{},"Invoice date"),inp("date")),h("div",{},h("label",{},"Terms"),inp("terms","text"))),
-      h("label",{},"Adjustment $ (use minus for a credit)"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.adjustments,onchange:e=>{B.adjustments=Number(e.target.value)||0;renderBuilder();}}),
+      h("h3",{},"Adjustment / deduction"),
+      h("input",{placeholder:"Label (e.g. Broker fee, Credit, Detention)",value:B.adjLabel,onchange:e=>{B.adjLabel=e.target.value;renderBuilder();}}),
+      h("div",{class:"seg",style:"margin-top:8px"},
+        h("button",{class:B.adjSign<0?"on":"",onclick:()=>{B.adjSign=-1;renderBuilder();}},"− Deduct"),
+        h("button",{class:B.adjSign>0?"on":"",onclick:()=>{B.adjSign=1;renderBuilder();}},"+ Add")),
+      h("div",{class:"row",style:"margin-top:8px;align-items:center"},
+        h("div",{},h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"0",value:B.adjValue||"",style:"font-size:20px;font-weight:700",onchange:e=>{B.adjValue=Math.abs(Number(e.target.value)||0);renderBuilder();}})),
+        h("div",{class:"seg",style:"flex:none"},
+          h("button",{class:B.adjMode==="percent"?"on":"",onclick:()=>{B.adjMode="percent";renderBuilder();}},"%"),
+          h("button",{class:B.adjMode==="dollar"?"on":"",onclick:()=>{B.adjMode="dollar";renderBuilder();}},"$")),
+        h("div",{style:"text-align:right"},h("div",{class:"muted"},B.adjSign<0?"Takes off":"Adds"),h("b",{style:"font-size:18px"},money(Math.abs(T.adj))))),
+      B.adjMode==="percent"?h("p",{class:"muted"},"Percent of hauling + fuel surcharge ("+money(r2(T.sub+T.sur))+")."):null,
       h("label",{},"Notes on invoice"),h("textarea",{value:B.notes,onchange:e=>{B.notes=e.target.value;}}),
       h("table",{style:"margin-top:10px"},h("tbody",{},
         h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(T.sub))),
         T.sur?h("tr",{},h("td",{},"Fuel surcharge ("+B.surchargePct+"%)"),h("td",{class:"n"},money(T.sur))):null,
-        B.adjustments?h("tr",{},h("td",{},"Adjustment"),h("td",{class:"n"},money(B.adjustments))):null,
+        T.adj?h("tr",{},h("td",{},adjText(B.adjLabel,B.adjMode,B.adjValue,T.adj)),h("td",{class:"n"},money(T.adj))):null,
         h("tr",{},h("td",{},h("b",{},"Total")),h("td",{class:"n"},h("b",{},money(T.total)))))),
       h("button",{class:"btn",onclick:saveInvoice},B.id?"Save changes":"Create invoice"),
       h("button",{class:"btn alt",onclick:()=>{INV.view="list";loadInvoices();}},"Cancel")));
 }
+function adjText(label,mode,value,amt){ const base=label||(amt<0?"Deduction":"Adjustment"); return mode==="percent"&&Number(value)?base+" ("+r2(value)+"%)":base; }
 function dueFrom(date, terms){ const m=/net\s*(\d+)/i.exec(terms||""); return m?addDays(date,Number(m[1])):null; }
 async function saveInvoice(){
   const B=INV.B; if(!B.customer) return toast("Pick a customer"); if(!B.lines.length) return toast("Add at least one line");
   const T=totals(B);
   const lines=B.lines.map(l=>({...l,amount:r2(Number(l.qty)*Number(l.rate))}));
   const row={ customer:B.customer, job:B.job||null, invoice_date:B.date, due_date:dueFrom(B.date,B.terms), period_start:B.from, period_end:B.to,
-    lines, subtotal:T.sub, surcharge:T.sur, adjustments:Number(B.adjustments)||0, total:T.total, notes:B.notes||null, updated_at:new Date().toISOString() };
+    lines, subtotal:T.sub, surcharge:T.sur, adjustments:T.adj, adj_label:B.adjLabel||null, adj_mode:B.adjMode, adj_value:Number(B.adjValue)||0, adj_sign:B.adjSign<0?-1:1, total:T.total, notes:B.notes||null, updated_at:new Date().toISOString() };
   if(INV.company && B.terms!==INV.company.terms){ /* per-invoice terms kept in notes header */ row.notes=row.notes; }
   let res;
   if(B.id) res=await sb.from("hh_invoices").update(row).eq("id",B.id).select().single();
@@ -1345,7 +1366,7 @@ function showInvoice(inv, terms){
     h("table",{class:"invtot"},h("tbody",{},
       h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(inv.subtotal))),
       Number(inv.surcharge)?h("tr",{},h("td",{},"Fuel surcharge"+(Number(inv.subtotal)?" ("+r2(inv.surcharge/inv.subtotal*100)+"%)":"")),h("td",{class:"n"},money(inv.surcharge))):null,
-      Number(inv.adjustments)?h("tr",{},h("td",{},"Adjustment"),h("td",{class:"n"},money(inv.adjustments))):null,
+      Number(inv.adjustments)?h("tr",{},h("td",{},adjText(inv.adj_label,inv.adj_mode,inv.adj_value,Number(inv.adjustments))),h("td",{class:"n"},money(inv.adjustments))):null,
       h("tr",{class:"grand"},h("td",{},"Total due"),h("td",{class:"n"},money(inv.total))))),
     inv.notes?h("p",{style:"white-space:pre-line"},inv.notes):null,
     h("p",{class:"muted"},[terms||C.terms?("Terms: "+(terms||C.terms)):null, C.remit_note].filter(Boolean).join(" · ")));
@@ -1376,12 +1397,14 @@ function renderRates(){
     const rt=h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Rate $",value:r.rate??""});
     const fs=h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Fuel %",value:r.fuel_surcharge_pct??""});
     const nt=h("input",{placeholder:"Notes",value:r.notes||""});
+    const dl=h("input",{placeholder:"Deduction label (e.g. Broker fee)",value:r.deduct_label||""});
+    const dp=h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Deduct %",value:Number(r.deduct_pct)||""});
     return h("div",{class:"item"},h("div",{class:"body"},c,h("div",{style:"height:6px"}),j,
-      h("div",{class:"row",style:"margin-top:6px"},rt,u,fs),h("div",{style:"height:6px"}),nt,
+      h("div",{class:"row",style:"margin-top:6px"},rt,u,fs),h("div",{class:"row",style:"margin-top:6px"},dl,dp),h("div",{style:"height:6px"}),nt,
       h("div",{style:"display:flex;gap:6px;margin-top:6px"},
         h("button",{class:"btn small",onclick:async()=>{
           if(!c.value.trim()||rt.value==="") return toast("Customer and rate are required");
-          const row={customer:c.value.trim(),job:j.value.trim()||null,unit:u.value,rate:Number(rt.value),fuel_surcharge_pct:Number(fs.value)||0,notes:nt.value.trim()||null};
+          const row={customer:c.value.trim(),job:j.value.trim()||null,unit:u.value,rate:Number(rt.value),fuel_surcharge_pct:Number(fs.value)||0,deduct_label:dl.value.trim()||null,deduct_pct:Number(dp.value)||0,notes:nt.value.trim()||null};
           const res=r.id?await sb.from("hh_rates").update(row).eq("id",r.id):await sb.from("hh_rates").insert(row);
           if(res.error) return toast(res.error.message); toast("Saved"); loadInvoices(); }},"Save"),
         r.id?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this rate?")) return; await sb.from("hh_rates").update({active:false}).eq("id",r.id); loadInvoices(); }},"Delete"):null)));
