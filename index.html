@@ -41,6 +41,7 @@ input,select,textarea{font-size:16px;background:var(--soft);border:1px solid var
 .badge{display:inline-block;background:var(--flag);color:#1b1400;border-radius:99px;padding:1px 10px;font-size:13px;font-weight:600}
 .undo{position:absolute;z-index:3;right:max(4vw,16px);top:calc(14px + env(safe-area-inset-top));display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-weight:600;cursor:pointer}
 .top{position:relative}.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:#0b1d13;color:#fff;padding:10px 16px;border-radius:99px;z-index:20;font-size:15px}
+.maplbl.seg{background:rgba(255,79,216,.92);color:#fff;font-weight:700}.plsegs{margin:0 0 6px;padding-left:22px;font-size:16px;line-height:1.5}
 .mapwrap{position:fixed;inset:0;z-index:15;background:#06120c;display:flex;flex-direction:column}.mapwrap[hidden]{display:none}
 .mapbar .btn{background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.35)}.mapbar{padding:calc(8px + env(safe-area-inset-top)) 14px 8px;display:flex;justify-content:space-between;align-items:center;color:#fff;font-size:18px}
 #mapdiv{flex:1;min-height:0;background:#1c2b22}.mapinfo{background:var(--card);padding:12px 14px calc(12px + env(safe-area-inset-bottom));max-height:46vh;overflow:auto}
@@ -169,10 +170,10 @@ BUILTIN.push({id:'ridges',name:'The Ridges at Village Creek',note:'27 holes: pic
 BUILTIN.forEach(c=>Object.assign(c,{at:0,greens:{},plans:{},hazards:{},teePos:{}},c.par?{}:{}));
 const hk=h=>h.k||h.n;
 function comboCourse(c,f,b){const F=c.nines.find(x=>x.key===f)||c.nines[0];const B=c.nines.find(x=>x.key===b&&x.key!==F.key)||c.nines.find(x=>x.key!==F.key);
- const rt=(c.combos||{})[[F.key,B.key].sort().join('+')]||{};c.greens=c.greens||{};c.plans=c.plans||{};c.hazards=c.hazards||{};c.teePos=c.teePos||{};
+ const rt=(c.combos||{})[[F.key,B.key].sort().join('+')]||{};c.greens=c.greens||{};c.shotplans=c.shotplans||{};c.plans=c.plans||{};c.hazards=c.hazards||{};c.teePos=c.teePos||{};
  return{id:c.id,nines:true,name:`${c.name} — ${F.name.split(' ')[0]}/${B.name.split(' ')[0]}`,par:[...F.par,...B.par],hcp:[...F.rank.map(r=>2*r-1),...B.rank.map(r=>2*r)],
   tees:c.teeNames.map(t=>({name:t,rating:(rt[t]||[])[0]??'',slope:(rt[t]||[])[1]??'',yards:[...(F.yards[t]||[]),...(B.yards[t]||[])]})),
-  keys:[...F.par.map((_,i)=>`${F.key}-${i+1}`),...B.par.map((_,i)=>`${B.key}-${i+1}`)],greens:c.greens,plans:c.plans,hazards:c.hazards,teePos:c.teePos,front:F,back:B}}
+  keys:[...F.par.map((_,i)=>`${F.key}-${i+1}`),...B.par.map((_,i)=>`${B.key}-${i+1}`)],greens:c.greens,plans:c.plans,hazards:c.hazards,teePos:c.teePos,shotplans:c.shotplans,center:c.center,front:F,back:B}}
 const setupCourse=()=>{const c0=S.courses.find(x=>x.id===S.setup.courseId)||S.courses[0];return c0&&c0.nines?comboCourse(c0,S.setup.front,S.setup.back):c0};
 let S={profile:{at:0,sample:true,name:'',hi:14.2,bag:bag0,voice:false},courses:BUILTIN.map(c=>JSON.parse(JSON.stringify(c))),rounds:[],active:null,tab:'play',setup:{courseId:'ridgepointe',tee:0,span:'18'},wxDraft:null,editCourse:'ridgepointe'};
 try{const raw=localStorage.getItem(KEY);if(raw)S={...S,...JSON.parse(raw)}}catch(e){}
@@ -343,16 +344,16 @@ function fcbLine(r,h){const g=greenOf(r,h);const hz=hzOf(courseOf(r),hk(h));if(!
  for(const x of hz.slice(0,4))p.push(`${esc(x.t)} <b>${R(yd(POS,x))}</b>`);return `<div class="fcb">${p.join('')}</div>`}
 let MAP=null,MLAYER=null,MMODE='target',TGT=null,HZPICK='Water',MAPMSG='';
 function loadLeaflet(){if(window.L)return Promise.resolve(window.L);return new Promise((res,rej)=>{const c=document.createElement('link');c.rel='stylesheet';c.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.appendChild(c);const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';sc.onload=()=>res(window.L);sc.onerror=rej;document.head.appendChild(sc)})}
-async function openMap(){const r=cur();if(!r)return;const h=hole(r);$('#mapwrap').hidden=false;$('#maptitle').textContent=`Hole ${h.n} · par ${h.par} · ${h.yards} yds`;TGT=null;mapInfo();
+async function openMap(){PL=null;const r=cur();if(!r)return;const h=hole(r);$('#mapwrap').hidden=false;$('#maptitle').textContent=`Hole ${h.n} · par ${h.par} · ${h.yards} yds`;TGT=null;mapInfo();
  try{await loadLeaflet()}catch(e){MAPMSG='Couldn’t load the map — check your signal.';mapInfo();return}
  if(!MAP){MAP=L.map('mapdiv',{zoomControl:false,attributionControl:true,maxZoom:20});
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:19,attribution:'Imagery © Esri · Course data © OpenStreetMap contributors'}).addTo(MAP);
   MLAYER=L.layerGroup().addTo(MAP);MAP.on('click',e=>mapTap({lat:e.latlng.lat,lon:e.latlng.lng}))}
  setTimeout(()=>{MAP.invalidateSize();fitHole();drawMap()},60)}
-function fitHole(){const r=cur();if(!r||!MAP)return;const h=hole(r);const c=courseOf(r);const g=greenOf(r,h);const tee=c&&c.teePos&&c.teePos[hk(h)];
+function fitHole(){if(PL){plFit();return}const r=cur();if(!r||!MAP)return;const h=hole(r);const c=courseOf(r);const g=greenOf(r,h);const tee=c&&c.teePos&&c.teePos[hk(h)];
  const pts=[];if(gpsOn())pts.push([POS.lat,POS.lon]);else if(tee)pts.push([tee.lat,tee.lon]);if(g)pts.push([g.lat,g.lon]);
  if(pts.length>1)MAP.fitBounds(pts,{padding:[50,50],maxZoom:19});else if(pts.length)MAP.setView(pts[0],18);else if(c&&c.osm&&c.osm.center)MAP.setView(c.osm.center,16);else MAP.setView([34.8,-91.9],7)}
-function drawMap(){if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);MLAYER.clearLayers();const o=c&&c.osm;
+function drawMap(){if(PL)return plDraw();if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);MLAYER.clearLayers();const o=c&&c.osm;
  const poly=(arr,st)=>{for(const p of arr||[])L.polygon(p,{...st,interactive:false}).addTo(MLAYER)};
  if(o){poly(o.fairways,{color:'#8fd18a',weight:1,fillOpacity:.08});poly(o.water,{color:'#5bb8ff',weight:2,fillOpacity:.25});poly(o.bunkers,{color:'#f3e2b3',weight:2,fillOpacity:.35});poly(o.greens,{color:'#7dff9e',weight:2,fillOpacity:.15});
   const ho=(o.holes||[]).find(x=>x.n===h.n);if(ho)L.polyline(ho.pts,{color:'#fff',weight:2,dashArray:'6 6',opacity:.7,interactive:false}).addTo(MLAYER)}
@@ -362,18 +363,19 @@ function drawMap(){if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);con
  for(const x of hzOf(c,hk(h))){dot(x,x.t==='Water'?'#3aa0ff':x.t==='Bunker'?'#f3e2b3':x.t==='OB'?'#ff5a4f':'#9a7b4f',6);lab(x,gpsOn()?`${x.t} ${R(yd(POS,x))}`:x.t)}
  if(gpsOn()){const a=advise(r,h);if(a.club&&a.club.carry){L.circle([POS.lat,POS.lon],{radius:a.club.carry*0.9144,color:'#ffcf33',weight:2,fill:false,interactive:false}).addTo(MLAYER);L.circle([POS.lat,POS.lon],{radius:a.club.total*0.9144,color:'#ffcf33',weight:1,dashArray:'5 6',fill:false,interactive:false}).addTo(MLAYER)}
   dot(POS,'#2f7bff',8)}
+ {const sp=spGet(c,r.tee,hk(h));if(sp&&sp.tee){const P=[sp.tee,...(sp.pts||[]),sp.green].filter(Boolean);L.polyline(P.map(p=>[p.lat,p.lon]),{color:'#ff4fd8',weight:2,dashArray:'4 6',opacity:.85,interactive:false}).addTo(MLAYER);(sp.pts||[]).forEach((p,j)=>{dot(p,'#ff4fd8',5);lab(p,'Plan '+(j+1))})}}
  if(h.aim){dot(h.aim,'#ff4fd8',8);lab(h.aim,'Target')}
  if(TGT){dot(TGT,'#ff4fd8',7);const line=[];const fr=shotFrom(r,h);if(fr)line.push([fr.lat,fr.lon]);line.push([TGT.lat,TGT.lon]);if(g)line.push([g.lat,g.lon]);if(line.length>1)L.polyline(line,{color:'#fff',weight:2,interactive:false}).addTo(MLAYER)}}
-function shotFrom(r,h){if(gpsOn())return POS;const c=courseOf(r);const t=c&&c.teePos&&c.teePos[hk(h)];if(t&&!h.shots.length)return t;return null}
+function shotFrom(r,h){if(gpsOn())return POS;const c=courseOf(r);const sp0=spGet(c,r.tee,hk(h));if(sp0&&sp0.tee&&!h.shots.length)return sp0.tee;const t=c&&c.teePos&&c.teePos[hk(h)];if(t&&!h.shots.length)return t;return null}
 function toTarget(r,h,t){const from=shotFrom(r,h);if(!from||!t)return null;const cl=clubs();if(!cl.length)return null;const d=R(yd(from,t));const p=plays(d,r,h);
  const club=fit(cl,p.yds,'total');const pct=p.yds<club.carry-3?Math.max(20,R(p.yds/club.carry*100)):null;const g=greenOf(r,h);const left=g?R(yd(t,g)):null;return{d,p:p.yds,club,pct,left,leftClub:left!=null&&left>15?fit(cl,left):null}}
-function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);if(!c)return;c.greens=c.greens||{};
+function mapTap(p){if(PL)return plTap(p);const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);if(!c)return;c.greens=c.greens||{};
  if(MMODE==='target'){TGT=p}
  else if(MMODE==='green'){c.greens[hk(h)]={...(c.greens[hk(h)]||{}),lat:p.lat,lon:p.lon,src:'you'};changed('c_'+c.id);MMODE='target'}
  else if(MMODE==='front'||MMODE==='back'){if(!c.greens[hk(h)]){MAPMSG='Mark the green center first.'}else{c.greens[hk(h)][MMODE]={lat:p.lat,lon:p.lon};changed('c_'+c.id);MMODE='target'}}
  else if(MMODE==='hazard'){c.hazards=c.hazards||{};(c.hazards[hk(h)]=c.hazards[hk(h)]||[]).push({t:HZPICK,lat:p.lat,lon:p.lon});changed('c_'+c.id);MMODE='target'}
  drawMap();mapInfo()}
-function mapInfo(){const r=cur();const el=$('#mapinfo');if(!r||!el)return;const h=hole(r);const g=greenOf(r,h);const c=courseOf(r);
+function mapInfo(){if(PL)return plInfo();const r=cur();const el=$('#mapinfo');if(!r||!el)return;const h=hole(r);const g=greenOf(r,h);const c=courseOf(r);
  let ro='';if(TGT){const tt=toTarget(r,h,TGT);const a=tt?tt.d:null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>${tt?`<p style="margin:0 0 8px">To that spot plays <b class="num" style="font-size:20px">${tt.p}</b> → <b>${esc(tt.club.name)}</b>${tt.pct?` at <b class="num" style="font-size:20px">${tt.pct}%</b> (full swing: ${esc(CD(tt.club))})`:` (${esc(CD(tt.club))})`}${tt.left!=null?` · leaves ${tt.left}${tt.leftClub?' = '+esc(tt.leftClub.name):''}`:''}</p><button class="btn pri" data-act="aimhere">Aim here — use this club</button>`:''}`}
  const modes=[['target','Measure / target'],['green','Green center'],['front','Front'],['back','Back'],['hazard','Hazard']];
  el.innerHTML=`${IN_CLAUDE?'<p class="note" style="margin-top:0">Satellite imagery loads in the app on your phone — the preview inside Claude blocks it.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
@@ -381,7 +383,7 @@ function mapInfo(){const r=cur();const el=$('#mapinfo');if(!r||!el)return;const 
   <div class="lbl">Tap mode</div><div class="chips">${modes.map(([v,l])=>`<button class="chip ${MMODE===v?'on':''}" data-act="mmode" data-v="${v}">${l}</button>`).join('')}</div>
   ${MMODE==='hazard'?`<div class="chips sec">${HZ.map(t=>`<button class="chip ${HZPICK===t?'on':''}" data-act="hzpick" data-v="${t}">${t}</button>`).join('')}</div>`:''}
   <div class="row sec">${!IN_CLAUDE?`<button class="btn dk" data-act="osm">${c&&c.osm?'Reload':'Load'} course features</button>`:''}${hzOf(c,hk(h)).length?'<button class="btn del" data-act="clearhz">Clear hazards</button>':''}${g?'<button class="btn del" data-act="cleargreen">Clear green</button>':''}<button class="btn" data-act="refit">Recenter</button></div>`}
-async function loadOSM(){const r=cur();if(!r)return;const c=courseOf(r);const g=greenOf(r,hole(r));const ctr=gpsOn()?POS:g||(c.osm&&c.osm.center&&{lat:c.osm.center[0],lon:c.osm.center[1]});
+async function loadOSM(){let c,ctr;if(PL){c=plBase();const sp=spGet(c,plTee(),hk(plHole()))||{};const m=MAP&&MAP.getCenter();ctr=sp.green||sp.tee||(m&&{lat:m.lat,lon:m.lng})||c.center}else{const r=cur();if(!r)return;c=courseOf(r);const g=greenOf(r,hole(r));ctr=gpsOn()?POS:g||(c.osm&&c.osm.center&&{lat:c.osm.center[0],lon:c.osm.center[1]})}
  if(!ctr){MAPMSG='Stand on the course (GPS on) to load its features.';mapInfo();return}
  MAPMSG='Loading course features…';mapInfo();
  try{const q=`[out:json][timeout:25];(way["golf"](around:2500,${ctr.lat.toFixed(5)},${ctr.lon.toFixed(5)});way["natural"="water"](around:2500,${ctr.lat.toFixed(5)},${ctr.lon.toFixed(5)}););out geom;`;
@@ -529,6 +531,80 @@ function tendency(r){let L=0,Rt=0,F=0,Sh=0,Lg=0;for(const h of r.holes)for(const
  if(Sh>=2&&Sh>Lg)return `You’ve come up short ${Sh} times today — take one more club.`;
  if(Lg>=2&&Lg>Sh)return `You’ve gone long ${Lg} times today — take one less club or swing smooth.`;
  if(F>=2)return `${F} mishits on contact today — one more club, smooth tempo.`;return ''}
+/* ---------- shot planner (plan a course ahead of time) ---------- */
+let PL=null;
+const plBase=()=>PL&&S.courses.find(x=>x.id===PL.cid);
+const plCourse=()=>{const c=plBase();return c&&c.nines?comboCourse(c,PL.f,PL.b):c};
+function plHole(){const c=plCourse();if(!c)return null;const i=PL.i,t=c.tees[PL.ti]||c.tees[0];return{n:i+1,...(c.keys?{k:c.keys[i]}:{}),par:+c.par[i]||4,yards:+(t&&t.yards[i])||0,hcp:+c.hcp[i]||i+1,shots:[]}}
+const plTee=()=>{const c=plCourse();return (c.tees[PL.ti]||c.tees[0]).name};
+function spGet(c,tee,k){const b=c&&c.shotplans&&c.shotplans[tee];return b&&b[k]||null}
+function spSet(c,tee,k,v){c.shotplans=c.shotplans||{};c.shotplans[tee]=c.shotplans[tee]||{};if(v)c.shotplans[tee][k]=v;else delete c.shotplans[tee][k];changed('c_'+c.id)}
+/* turn a plan into shots: club, distance, % swing */
+function spSegs(sp){const cl=clubs();if(!sp||!sp.tee||!cl.length)return [];const P=[sp.tee,...(sp.pts||[]),...(sp.green?[sp.green]:[])];const out=[];
+ for(let j=1;j<P.length;j++){const d=R(yd(P[j-1],P[j]));const toG=sp.green&&j===P.length-1;const club=toG?fit(cl,d,'carry'):fit(cl,d,'total');
+  const ref=toG?club.carry:club.total;const pct=d<ref-(toG?3:12)?Math.max(20,R(d/(toG?club.carry:club.total)*100)):null;out.push({d,club,pct,toG})}
+ return out}
+const segTxt=s=>`${s.club.name}${s.pct?' '+s.pct+'%':''} ${s.d}`;
+const spLine=sp=>{const sg=spSegs(sp);return sg.length?'Tee → '+sg.map(s=>`${segTxt(s)}${s.toG?' → green':''}`).join(' → '):''};
+function openPlanner(cid){const c=S.courses.find(x=>x.id===cid);if(!c)return;const nn=c.nines;
+ PL=PL&&PL.cid===cid?PL:{cid,ti:0,f:nn?c.nines[0].key:null,b:nn?c.nines[1].key:null,i:0,step:'tee'};const cc=plCourse();
+ sheet(`<h2>Plan ${esc(c.name)}</h2><p class="note" style="margin-top:0">For each hole: tap the tee, where you want the ball to land, then the middle of the green. I’ll give you the club for each shot, and the caddy follows your plan when you play.</p>
+ ${nn?`<div class="lbl">Front nine</div><div class="chips">${c.nines.map(n=>`<button class="chip ${PL.f===n.key?'on':''}" data-act="plnine" data-w="f" data-v="${n.key}">${esc(n.name.split(' ')[0])}</button>`).join('')}</div>
+  <div class="lbl sec">Back nine</div><div class="chips">${c.nines.filter(n=>n.key!==PL.f).map(n=>`<button class="chip ${PL.b===n.key?'on':''}" data-act="plnine" data-w="b" data-v="${n.key}">${esc(n.name.split(' ')[0])}</button>`).join('')}</div>`:''}
+ <div class="lbl sec">Tees</div><div class="chips">${cc.tees.map((t,i)=>`<button class="chip ${PL.ti===i?'on':''}" data-act="pltee" data-v="${i}">${esc(t.name)}</button>`).join('')}</div>
+ <div class="lbl sec">Start at hole</div><div class="chips">${cc.par.map((p,i)=>{const sp=spGet(c,cc.tees[PL.ti].name,cc.keys?cc.keys[i]:i+1);return `<button class="chip ${PL.i===i?'on':''}" data-act="plstart" data-v="${i}">${i+1}${sp&&sp.green?' ✓':''}</button>`}).join('')}</div>
+ <p class="note">✓ = already planned from these tees.</p>
+ <button class="btn pri wide sec" data-act="plgo">Open the map</button>`)}
+async function plOpen(){sheet(null);const c=plBase();const h=plHole();const sp=spGet(c,plTee(),hk(h));PL.step=sp&&sp.green?'done':sp&&sp.tee?'land':'tee';TGT=null;MAPMSG='';
+ $('#mapwrap').hidden=false;plTitle();plInfo();
+ try{await loadLeaflet()}catch(e){MAPMSG='Couldn’t load the map — check your signal.';plInfo();return}
+ if(!MAP){MAP=L.map('mapdiv',{zoomControl:false,attributionControl:true,maxZoom:20});
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:19,attribution:'Imagery © Esri · Course data © OpenStreetMap contributors'}).addTo(MAP);
+  MLAYER=L.layerGroup().addTo(MAP);MAP.on('click',e=>mapTap({lat:e.latlng.lat,lon:e.latlng.lng}))}
+ setTimeout(async()=>{MAP.invalidateSize();if(!plFit())await plFind();plDraw()},60)}
+function plTitle(){const h=plHole();$('#maptitle').textContent=`Plan · Hole ${h.n} · par ${h.par} · ${h.yards} yds`}
+/* center map: this hole's plan → mapped green/tee → previous hole's green → course center */
+function plFit(){if(!MAP)return false;const c=plBase(),h=plHole(),k=hk(h);const sp=spGet(c,plTee(),k)||{};const g=sp.green||(c.greens&&c.greens[k]);const t=sp.tee||(c.teePos&&c.teePos[k]);
+ const pts=[t,...(sp.pts||[]),g].filter(Boolean).map(p=>[p.lat,p.lon]);if(pts.length>1){MAP.fitBounds(pts,{padding:[60,60],maxZoom:18});return true}
+ if(pts.length){MAP.setView(pts[0],17);return true}
+ const cc=plCourse();if(PL.i>0){const pk=cc.keys?cc.keys[PL.i-1]:PL.i;const ps=spGet(c,plTee(),pk);const pg=(ps&&ps.green)||(c.greens&&c.greens[pk]);if(pg){MAP.setView([pg.lat,pg.lon],17);return true}}
+ const ctr=c.center||(c.osm&&c.osm.center&&{lat:c.osm.center[0],lon:c.osm.center[1]});if(ctr){MAP.setView([ctr.lat,ctr.lon],16);return true}return false}
+async function plFind(){const c=plBase();if(IN_CLAUDE){MAP.setView([34.8,-91.9],7);MAPMSG='Open this in the app on your phone to find the course on the map.';plInfo();return}
+ MAPMSG='Finding the course…';plInfo();
+ try{const q=encodeURIComponent((c.name||'')+' golf');const j=await (await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${q}`,{headers:{'Accept':'application/json'}})).json();
+  if(j&&j[0]){c.center={lat:+(+j[0].lat).toFixed(5),lon:+(+j[0].lon).toFixed(5)};changed('c_'+c.id);MAP.setView([c.center.lat,c.center.lon],16);MAPMSG='Found it. Zoom in on the hole and tap the tee.'}
+  else{MAP.setView([34.8,-91.9],7);MAPMSG='Couldn’t find the course by name — pinch and drag to it, then tap the tee.'}}
+ catch(e){MAP.setView([34.8,-91.9],7);MAPMSG='Couldn’t search for the course — pinch and drag to it.'}plInfo()}
+function plTap(p){const c=plBase(),h=plHole(),k=hk(h),tee=plTee();const sp=spGet(c,tee,k)||{pts:[]};sp.pts=sp.pts||[];MAPMSG='';
+ if(PL.step==='tee'){sp.tee=p;sp.pts=[];delete sp.green;PL.step=h.par===3?'green':'land'}
+ else if(PL.step==='land'){sp.pts.push(p);if(h.par<=4||sp.pts.length>=3)PL.step='green'}
+ else if(PL.step==='green'){sp.green=p;PL.step='done';c.greens=c.greens||{};const og=c.greens[k];if(!og||og.src!=='you')c.greens[k]={...(og||{}),lat:p.lat,lon:p.lon,src:'you'};
+  c.teePos=c.teePos||{};if(!c.teePos[k])c.teePos[k]=sp.tee}
+ else return;
+ sp.at=now();spSet(c,tee,k,sp);plDraw();plInfo()}
+function plDraw(){if(!MAP)return;MLAYER.clearLayers();const c=plBase(),h=plHole(),k=hk(h);const sp=spGet(c,plTee(),k)||{};const o=c.osm;
+ const poly=(arr,st)=>{for(const p of arr||[])L.polygon(p,{...st,interactive:false}).addTo(MLAYER)};
+ if(o){poly(o.water,{color:'#5bb8ff',weight:2,fillOpacity:.25});poly(o.bunkers,{color:'#f3e2b3',weight:2,fillOpacity:.35});poly(o.greens,{color:'#7dff9e',weight:2,fillOpacity:.12})}
+ const lab=(p,t,cls='maplbl')=>L.marker([p.lat,p.lon],{interactive:false,icon:L.divIcon({className:'',html:`<span class="${cls}">${t}</span>`,iconSize:null,iconAnchor:[-8,10]})}).addTo(MLAYER);
+ const dot=(p,col,rad=7)=>L.circleMarker([p.lat,p.lon],{radius:rad,color:'#fff',weight:2,fillColor:col,fillOpacity:1,interactive:false}).addTo(MLAYER);
+ for(const x of hzOf(c,k)){dot(x,x.t==='Water'?'#3aa0ff':x.t==='Bunker'?'#f3e2b3':x.t==='OB'?'#ff5a4f':'#9a7b4f',5);lab(x,esc(x.t))}
+ const P=[sp.tee,...(sp.pts||[]),sp.green].filter(Boolean);if(P.length>1)L.polyline(P.map(p=>[p.lat,p.lon]),{color:'#fff',weight:3,opacity:.9,interactive:false}).addTo(MLAYER);
+ const sg=spSegs(sp);sg.forEach((s,j)=>{const a=P[j],b=P[j+1];lab({lat:(a.lat+b.lat)/2,lon:(a.lon+b.lon)/2},esc(segTxt(s)),'maplbl seg')});
+ if(sp.tee){dot(sp.tee,'#ffffff',7);lab(sp.tee,'Tee')}(sp.pts||[]).forEach((p,j)=>{dot(p,'#ff4fd8',7);lab(p,String(j+1))});if(sp.green){dot(sp.green,'#ffcf33',8);lab(sp.green,'Green')}
+ if(PL.step==='land'&&TGT){}}
+function plInfo(){const el=$('#mapinfo');if(!el||!PL)return;const c=plBase(),h=plHole(),k=hk(h);const sp=spGet(c,plTee(),k)||{};const sg=spSegs(sp);const cc=plCourse();
+ const ask={tee:'Tap the tee box you’ll play from.',land:(sp.pts||[]).length?'Tap your next landing spot — or go for the green.':'Tap where you want your tee shot to land.',green:'Tap the middle of the green.',done:''}[PL.step];
+ const tot=sg.reduce((a,s)=>a+s.d,0);
+ el.innerHTML=`${IN_CLAUDE?'<p class="note" style="margin-top:0">Satellite imagery loads in the app on your phone — the preview inside Claude blocks it.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
+ ${ask?`<p style="margin:0 0 8px;font-size:17px"><b>${ask}</b></p>`:''}
+ ${sg.length?`<ol class="plsegs">${sg.map((s,j)=>`<li><b>${esc(s.club.name)}</b>${s.pct?` at <b>${s.pct}%</b>`:''} — <span class="num">${s.d}</span> yds ${s.toG?'to the green':j===0?'off the tee':'layup'}<span class="tiny"> (${esc(CD(s.club))})</span></li>`).join('')}</ol>${PL.step==='done'?`<p class="note">Measured ${tot} yds vs ${h.yards} on the card${Math.abs(tot-h.yards)>25?' — check the tee spot':''}. Saved.</p>`:''}`:''}
+ <div class="row sec">${PL.step==='land'&&(sp.pts||[]).length?'<button class="btn pri" data-act="plgreen">Next: the green</button>':''}
+  ${PL.step==='done'&&PL.i<cc.par.length-1?'<button class="btn pri" data-act="plnext" data-v="1">Next hole ›</button>':''}${PL.step==='done'&&PL.i===cc.par.length-1?'<button class="btn pri" data-act="closemap">Finished</button>':''}
+  ${sp.tee?'<button class="btn" data-act="plback">Undo point</button><button class="btn del" data-act="plredo">Redo hole</button>':''}</div>
+ <div class="row sec">${PL.i?`<button class="btn" data-act="plnext" data-v="-1">‹ Hole ${PL.i}</button>`:''}<button class="btn" data-act="plnext" data-v="1" ${PL.i<cc.par.length-1?'':'disabled'}>Hole ${PL.i+2} ›</button>${!IN_CLAUDE?`<button class="btn dk" data-act="osm">${c.osm?'Reload':'Load'} features</button>`:''}<button class="btn" data-act="refit">Recenter</button></div>`}
+/* in a round: the planned spot for the next shot */
+function planShot(r,h){const c=courseOf(r);const sp=spGet(c,r.tee,hk(h));if(!sp||!sp.tee)return null;const i=h.shots.length;const pts=sp.pts||[];if(i>=pts.length)return null;
+ const from=i===0?sp.tee:pts[i-1];return{sp,i,spot:pts[i],from,last:i===pts.length-1}}
 /* ---------- game plan (per hole) ---------- */
 function holePlan(c,h,skipId){const cl=clubs();if(!cl.length||!h.yards)return null;const y=+h.yards,long=cl[0];
  const shortC=cl[cl.length-1],fullMin=shortC.carry;const isW=x=>order(x)>=40&&order(x)<50;
@@ -560,7 +636,10 @@ function advise(r,h){
  const long=cl[0],short=cl[cl.length-1];const P=p.yds;
  const plan=planOf(courseOf(r),hk(h));out.trouble=plan.trouble||'';const pc=first&&plan.club&&cl.find(c=>c.name===plan.club);
  const gp=!pc&&first&&h.par>=4?holePlan(courseOf(r),h,r.id):null;const tt=h.aim?toTarget(r,h,h.aim):null;
+ const ps=!h.aim?planShot(r,h):null;let pt=ps?toTarget(r,h,ps.spot):null;
+ if(ps&&!pt){const d=R(yd(ps.from,ps.spot));const pp=plays(d,r,h).yds;const club=fit(cl,pp,'total');const g=greenOf(r,h);const left=g?R(yd(ps.spot,g)):null;pt={d,p:pp,club,pct:pp<club.carry-3?Math.max(20,R(pp/club.carry*100)):null,left,leftClub:left!=null&&left>15?fit(cl,left):null}}
  if(tt){out.club=tt.club;out.target=true;out.why=`To your target: ${tt.d} yds, plays ${tt.p} — ${tt.pct?`${tt.club.name} at ${tt.pct}% (full swing ${CD(tt.club)})`:`${tt.club.name}: ${CD(tt.club)}`}.${tt.left!=null?` Leaves ~${tt.left}${tt.leftClub?' = '+tt.leftClub.name:''}.`:''}`}
+ else if(pt){out.club=pt.club;out.planned=true;out.why=`Your plan: ${ps.i===0?'tee shot':'layup'} to your spot — ${pt.d} yds, plays ${pt.p} — ${pt.pct?`${pt.club.name} at ${pt.pct}% (full swing ${CD(pt.club)})`:`${pt.club.name}: ${CD(pt.club)}`}.${pt.left!=null?` Leaves ~${pt.left}${pt.leftClub?' = '+pt.leftClub.name:''}.`:''}`}
  else if(pc){out.club=pc;out.why=`Your plan here: ${pc.name} off the tee — ${CD(pc)}, leaving ~${Math.max(0,P-pc.total)} in.`}
  else if(gp&&gp.teeClub){out.club=gp.teeClub;out.why=`Game plan: ${gp.tee} — ${CD(gp.teeClub)}.`}
  else if(first&&h.par>=4&&P>=long.total-5){out.club=long;out.why=`Tee shot — ${long.name}: ${CD(long)}, leaving roughly ${Math.max(0,P-long.total)} in.`}
@@ -609,7 +688,7 @@ function playView(){
  const green=greenOf(r,h);
  return `<header class="top">${undoBtn()}
   <div class="meta" style="padding-right:96px"><h1>Hole ${h.n}</h1><span class="num" style="font-size:22px">Par ${h.par} · ${h.yards} yds</span><span>HCP ${h.hcp}</span>${h.given?`<span class="badge">${h.given} stroke${h.given>1?'s':''}</span>`:''}</div>
-  ${(()=>{const g=holePlan(courseOf(r),h,r.id);return g?`<div class="gp"><span class="gpl">Game plan</span><b>${esc(g.tee)}</b><span>${esc(g.plan)}</span></div>`:''})()}
+  ${(()=>{const sp=spGet(courseOf(r),r.tee,hk(h));const ln=sp&&sp.green?spLine(sp):'';if(ln)return `<div class="gp"><span class="gpl">Your plan</span><b>${esc(ln)}</b></div>`;const g=holePlan(courseOf(r),h,r.id);return g?`<div class="gp"><span class="gpl">Game plan</span><b>${esc(g.tee)}</b><span>${esc(g.plan)}</span></div>`:''})()}
   <div class="tiny">${esc(r.courseName)} · ${esc(r.tee)} · thru ${st.n}: ${tp(st.toPar)} (net ${tp(st.netPar)})</div>
   ${strip(r,h)}
   <div class="big">${onGreen&&h.puttFt!=null?`<span class="n num">${h.puttFt}</span><span class="u">feet to the pin<br><span class="tiny">first putt</span></span>`:`<span class="n num">${a.rem.yds}</span><span class="u">yds to pin<br><span class="tiny">${esc(a.rem.src)}</span></span>`}
@@ -708,7 +787,7 @@ function bagView(){const L=learned();
   ${saveBar()}
  </div>`}
 function ninesView(c){const tot=a=>(a||[]).reduce((s,v)=>s+(+v||0),0);
- return `<section class="card"><h2 style="margin-bottom:4px">${esc(c.name)}</h2><p class="sample">${esc(c.note||'')}</p><p class="note">Pick the front and back nine when you start a round. Greens and hole plans you set carry over whichever nines you pair.</p>
+ return `<section class="card"><h2 style="margin-bottom:4px">${esc(c.name)}</h2><p class="sample">${esc(c.note||'')}</p><p class="note">Pick the front and back nine when you start a round. Greens and hole plans you set carry over whichever nines you pair.</p><button class="btn pri wide" data-act="planner" data-c="${esc(c.id)}">Plan shots on the map</button>
   <p class="note">Ratings for each pairing: ${Object.entries(c.combos||{}).map(([k,v])=>`${k.split('+').map(x=>x[0].toUpperCase()+x.slice(1)).join('/')} — ${c.teeNames.map(t=>v[t]?`${t} ${v[t][0]}/${v[t][1]}`:'').filter(Boolean).join(', ')}`).join('; ')}</p></section>
  ${c.nines.map(n=>`<section class="card"><h3>${esc(n.name)}</h3><div class="scroll"><table><tr><th>#</th><th>Par</th>${c.teeNames.map(t=>`<th>${esc(t)}</th>`).join('')}</tr>
   ${n.par.map((p,i)=>`<tr><td><button class="btn lnk" style="min-height:34px;padding:0" data-act="plan" data-c="${esc(c.id)}" data-n="${n.key}-${i+1}">${i+1}${planOf(c,n.key+'-'+(i+1)).club||planOf(c,n.key+'-'+(i+1)).trouble?' •':''}</button></td><td>${p}</td>${c.teeNames.map(t=>`<td class="num">${(n.yards[t]||[])[i]||''}</td>`).join('')}</tr>`).join('')}
@@ -725,6 +804,7 @@ function courseView(){
    <p class="note">Greens mapped for GPS: <b>${Object.keys(c.greens||{}).length}/18</b>${Object.keys(c.greens||{}).length?` <button class="btn lnk del" data-act="cleargreens">Clear</button>`:''}</p>
    ${SAMPLE?`<details class="sec"><summary class="btn lnk">Paste a scorecard and let Claude fill it in</summary><textarea id="paste" rows="5" placeholder="Paste the scorecard text from the course website…"></textarea><button class="btn pri sec" data-act="fillcard">Fill in</button> <span class="note" id="fillmsg"></span></details>`:''}
   </section>
+  <section class="card"><h3>Plan your shots</h3><p class="note" style="margin-top:0">At home, before you play: on the satellite map, tap the tee, your landing spot, then the green. I’ll give you the club for every shot.</p><button class="btn pri wide" data-act="planner" data-c="${esc(c.id)}">Plan shots on the map</button>${(()=>{const n=Object.values(c.shotplans||{}).reduce((a,b)=>a+Object.values(b).filter(x=>x.green).length,0);return n?`<p class="note">${n} hole${n>1?"s":""} planned.</p>`:""})()}</section>
   <section class="card"><h3>Hole plans</h3><p class="note" style="margin-top:0">Set a tee club and note the trouble. The caddy follows your plan.</p><ul class="list">${c.par.map((p,i)=>{const pl=planOf(c,i+1);return `<li><button class="btn lnk" style="text-align:left;flex:1" data-act="plan" data-c="${esc(c.id)}" data-n="${i+1}">${i+1} · par ${p}${pl.club?' · '+esc(pl.club)+' off tee':''}${pl.trouble?' · '+esc(pl.trouble):''}</button></li>`}).join('')}</ul></section>
   <section class="card"><h3>Tees</h3><div class="scroll"><table><tr><th>Tee</th><th>Rating</th><th>Slope</th><th>Yards</th><th></th></tr>
    ${c.tees.map((t,i)=>`<tr><td><input class="w" data-tee="${i}" data-f="name" value="${esc(t.name)}"></td><td><input type="number" step="0.1" data-tee="${i}" data-f="rating" value="${esc(t.rating)}"></td><td><input type="number" data-tee="${i}" data-f="slope" value="${esc(t.slope)}"></td><td class="num">${tot(t.yards)}</td><td>${c.tees.length>1?`<button class="btn lnk del" data-act="deltee" data-v="${i}" aria-label="Remove tee">✕</button>`:''}</td></tr>`).join('')}
@@ -918,9 +998,18 @@ function act(k,d,el,ev){
  case 'game':{const g=game();g[d.k]=g[d.k]===d.v?'':d.v;changed('profile');render();break}
  case 'dellearn':{const g=game();g.learned.splice(+d.i,1);changed('profile');render();break}
  case 'map':openMap();break;
+ case 'planner':openPlanner(d.c);break;
+ case 'plnine':PL[d.w]=d.v;if(PL.f===PL.b){const c=plBase();PL.b=c.nines.find(n=>n.key!==PL.f).key}openPlanner(PL.cid);break;
+ case 'pltee':PL.ti=+d.v;openPlanner(PL.cid);break;
+ case 'plstart':PL.i=+d.v;openPlanner(PL.cid);break;
+ case 'plgo':plOpen();break;
+ case 'plgreen':PL.step='green';plInfo();break;
+ case 'plnext':{const cc=plCourse();PL.i=Math.max(0,Math.min(cc.par.length-1,PL.i+(+d.v)));const sp=spGet(plBase(),plTee(),hk(plHole()));PL.step=sp&&sp.green?'done':sp&&sp.tee?'land':'tee';MAPMSG='';plTitle();plFit();plDraw();plInfo();break}
+ case 'plback':{const c=plBase(),k=hk(plHole()),sp=spGet(c,plTee(),k);if(!sp)break;if(sp.green){delete sp.green;PL.step='green'}else if(sp.pts&&sp.pts.length){sp.pts.pop();PL.step='land'}else{spSet(c,plTee(),k,null);PL.step='tee';plDraw();plInfo();break}spSet(c,plTee(),k,sp);plDraw();plInfo();break}
+ case 'plredo':spSet(plBase(),plTee(),hk(plHole()),null);PL.step='tee';plDraw();plInfo();break;
  case 'aimhere':if(TGT){snap('Set target');h.aim={lat:TGT.lat,lon:TGT.lon};changed('r_'+r.id);$('#mapwrap').hidden=true;MAPMSG='';render()}break;
  case 'clearaim':snap('Clear target');h.aim=null;changed('r_'+r.id);render();break;
- case 'closemap':$('#mapwrap').hidden=true;MAPMSG='';render();break;
+ case 'closemap':$('#mapwrap').hidden=true;MAPMSG='';if(PL){PL=null;S.tab='course'}render();break;
  case 'mmode':MMODE=d.v;MAPMSG='';mapInfo();break;
  case 'hzpick':HZPICK=d.v;mapInfo();break;
  case 'refit':fitHole();break;
