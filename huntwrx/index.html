@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1b1f17">
+<meta name="apple-mobile-web-app-title" content="HuntWrx">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<title>HuntWrx</title>
+<link rel="stylesheet" href="lib/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1b1f17;--panel:#232920;--line:#3a4234;--ink:#eef0e8;--mute:#a9b19d;--orange:#ff6a13;--good:#9fd356;--warn:#ffc23d;--bad:#ff5a4f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+h1,h2,.big{font-family:"Barlow Condensed",system-ui,sans-serif;letter-spacing:.2px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.ib{height:40px;min-width:40px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600}
+.ib.or{background:var(--orange);border-color:var(--orange);color:#1b1f17}
+.inp{height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px;width:100%}
+.mute{color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="app">
+<style>
+#app{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
+header{display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:24px;flex:none}
+header h1 b{color:var(--orange)}
+#spots{flex:1;height:40px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 8px;font-size:16px}
+</style>
+<header>
+  <h1>Hunt<b>Wrx</b></h1>
+  <select id="spots" aria-label="Saved stands"><option value="">Stands…</option></select>
+  <button class="ib" id="saveBtn" aria-label="Save this spot as a stand">＋</button>
+  <button class="ib or" id="locBtn" aria-label="Use my location">◎</button>
+</header>
+
+<style>
+#map{position:relative;background:#2b3127}
+#layerBtn{position:absolute;z-index:500;right:10px;top:10px}
+#coord{position:absolute;z-index:500;left:10px;bottom:10px;background:#1b1f17cc;padding:4px 8px;border-radius:8px;font-size:13px;color:var(--mute)}
+.leaflet-container{background:#2b3127;font:inherit}
+.pin{width:22px;height:22px;border-radius:50%;background:var(--orange);border:3px solid #fff;box-shadow:0 0 0 2px #0006}
+.stand{width:16px;height:16px;border-radius:4px;border:2px solid #fff;box-shadow:0 0 0 2px #0006;transform:rotate(45deg)}
+.lbl{background:#1b1f17d9;color:#eef0e8;border:0;border-radius:6px;padding:1px 6px;font-size:12px;box-shadow:none}
+.lbl::before{display:none}
+.warrow svg{filter:drop-shadow(0 1px 2px #000a)}
+</style>
+<div id="map">
+  <button class="ib" id="layerBtn">Topo</button>
+  <div id="coord">Tap the map to drop a pin</div>
+</div>
+
+<style>
+#sheet{background:var(--panel);border-top:1px solid var(--line);padding:0 12px calc(env(safe-area-inset-bottom) + 10px);max-height:60dvh;overflow-y:auto}
+.tabs{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--panel);padding:8px 0}
+.tabs button{height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mute);font-weight:600}
+.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pane{display:none}.pane.on{display:block}
+#saveBox{display:none;gap:6px;margin:0 0 8px}
+#saveBox.on{display:flex}
+.time{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.time .big{font-size:26px;margin:0}
+#status{color:var(--mute);font-size:13px;text-align:right}
+.sl{display:flex;align-items:center;gap:8px;margin:4px 0}
+#slider{flex:1;height:44px;accent-color:var(--orange)}
+#play{width:44px;height:44px;border-radius:50%;border:0;background:var(--orange);color:#1b1f17;font-weight:700;flex:none}
+.days{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.days button{flex:none;height:34px;padding:0 12px;border-radius:17px;border:1px solid var(--line);background:transparent;color:var(--mute);font-weight:600}
+.days button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+h2{font-size:19px;margin:14px 0 6px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-weight:400}
+.note{font-size:12px;color:var(--mute);margin:8px 0 0}
+</style>
+<section id="sheet">
+  <div class="tabs" role="tablist">
+    <button class="on" data-p="wx">Weather</button>
+    <button data-p="st">Stands</button>
+    <button data-p="lg">Log</button>
+  </div>
+
+  <div id="saveBox"><input class="inp" id="saveName" placeholder="Stand name, e.g. North ridge box" maxlength="40"><button class="ib or" id="saveOk">Save</button><button class="ib" id="saveX">✕</button></div>
+
+  <div class="time"><p class="big" id="when">Loading…</p><span id="status"></span></div>
+  <div class="sl"><button id="play" aria-label="Play hourly">▶</button><input type="range" id="slider" min="0" max="167" value="0" aria-label="Forecast hour"></div>
+  <div class="days" id="days"></div>
+
+  <!-- ===== WEATHER ===== -->
+  <style>
+  .wind{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;margin:10px 0}
+  #dial{width:92px;height:92px}
+  .wind .big{font-size:44px;line-height:1;margin:0}
+  .wind .big small{font-size:18px;color:var(--mute)}
+  #scentTxt{color:var(--mute);font-size:14px}
+  #scentTxt b{color:var(--orange)}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .c{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+  .c span{display:block;font-size:12px;color:var(--mute)}
+  .c b{font-family:"Barlow Condensed",sans-serif;font-size:21px;font-weight:600}
+  @media(max-width:380px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  #strip{display:grid;gap:2px;align-items:end;height:96px}
+  #strip button{border:0;padding:0;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:2px}
+  #strip i{display:block;width:100%;border-radius:3px 3px 0 0;background:#6f7a63}
+  #strip button.on i{background:var(--orange)}
+  #strip em{font-style:normal;font-size:10px;color:var(--mute)}
+  .solar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .per{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+  .per span{font-size:12px;color:var(--mute);display:block}
+  .per b{font-size:15px}
+  #rating{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}
+  #stars{font-size:24px;color:var(--orange);letter-spacing:2px;flex:none}
+  #rateWhy{font-size:13px;color:var(--mute)}
+  .rt{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;height:46px;border-radius:12px;background:var(--orange);color:#1b1f17;font-weight:700;text-decoration:none}
+  </style>
+  <div class="pane on" id="p-wx">
+    <div class="wind">
+      <svg id="dial" viewBox="0 0 100 100" aria-hidden="true"></svg>
+      <div><p class="big" id="wspd">–</p><div id="scentTxt"></div></div>
+    </div>
+    <div class="grid">
+      <div class="c"><span>Temp</span><b id="t">–</b></div>
+      <div class="c"><span>Feels like</span><b id="fl">–</b></div>
+      <div class="c"><span>Rain chance</span><b id="pp">–</b></div>
+      <div class="c"><span>Clouds</span><b id="cc">–</b></div>
+      <div class="c"><span>Pressure</span><b id="pr">–</b></div>
+      <div class="c"><span>3-hr trend</span><b id="ptr">–</b></div>
+      <div class="c"><span>Humidity</span><b id="rh">–</b></div>
+      <div class="c"><span>Sky</span><b id="sky">–</b></div>
+    </div>
+    <h2>Wind by hour <small>tap an hour</small></h2>
+    <div id="strip"></div>
+    <h2>Sun, moon &amp; movement <small id="phase"></small></h2>
+    <div class="solar" id="solar"></div>
+    <div id="rating"><div id="stars">–</div><div id="rateWhy"></div></div>
+    <a class="rt" href="https://realtree.com/fish-game-forecaster" target="_blank" rel="noopener">Open Realtree Fish &amp; Game Forecaster ↗</a>
+    <p class="note">Weather from Open-Meteo. The movement rating is this app's estimate from solunar periods, light, wind and pressure. Shooting light shown is 30 min before sunrise to 30 min after sunset; check your state's regulations.</p>
+  </div>
+
+  <!-- ===== STANDS ===== -->
+  <style>
+  .stl{display:grid;gap:8px}
+  .st{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
+  .st header{all:unset;display:flex;align-items:center;gap:8px}
+  .st h3{margin:0;font-size:17px;flex:1}
+  .verdict{font-weight:700;font-size:13px;padding:3px 8px;border-radius:8px;color:#1b1f17;flex:none}
+  .v-good{background:var(--good)}.v-ok{background:var(--warn)}.v-bad{background:var(--bad)}.v-na{background:#6f7a63;color:var(--ink)}
+  .st p{margin:4px 0 0;font-size:13px;color:var(--mute)}
+  .dots{display:grid;gap:2px;margin-top:8px}
+  .dots i{height:12px;border-radius:2px}
+  .dots i.cur{outline:2px solid var(--ink);outline-offset:1px}
+  .dl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+  .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .acts button{height:34px;font-size:14px}
+  .ed{margin-top:8px;display:none}.ed.on{display:block}
+  .rose{display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,44px);gap:4px;justify-content:center;margin:6px 0}
+  .rose button{border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:700}
+  .rose button.on{background:var(--orange);color:#1b1f17;border-color:var(--orange)}
+  .rose span{display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute);text-align:center}
+  .best{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:14px}
+  .best b{color:var(--good)}
+  </style>
+  <div class="pane" id="p-st">
+    <div class="best" id="bestNow"></div>
+    <h2>Your stands <small>wind for the selected hour</small></h2>
+    <div class="stl" id="standList"></div>
+    <p class="note">For each stand, mark the directions deer come from (bedding, feeding, trails). A stand is <b style="color:var(--good)">good</b> when your scent blows away from all of them, <b style="color:var(--warn)">marginal</b> when it crosses one, and <b style="color:var(--bad)">bad</b> when it blows toward one. Under 3 mph is marked marginal because light wind swirls. The color bar shows every hour of the selected day, using the forecast for the pin.</p>
+  </div>
+
+  <!-- ===== LOG ===== -->
+  <style>
+  .form{display:grid;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
+  .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .form label{font-size:12px;color:var(--mute);display:grid;gap:3px}
+  .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .seg button{height:38px;border-radius:10px;border:1px solid var(--line);background:var(--panel);font-weight:600;font-size:14px}
+  .seg button.on{background:var(--orange);color:#1b1f17;border-color:var(--orange)}
+  textarea.inp{height:64px;padding:8px 10px;resize:vertical}
+  .ent{border-bottom:1px solid var(--line);padding:8px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .ent b{font-size:15px}
+  .ent p{margin:2px 0 0;font-size:13px;color:var(--mute)}
+  .ent button{height:32px;border:0;background:transparent;color:var(--mute)}
+  .bars{display:grid;gap:4px}
+  .bar{display:grid;grid-template-columns:5.5em minmax(0,1fr) 2.5em;gap:6px;align-items:center;font-size:13px}
+  .bar div{height:14px;background:var(--bg);border-radius:4px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--orange)}
+  .bar em{font-style:normal;text-align:right;color:var(--mute)}
+  .pat{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+  .pat h3{margin:0 0 6px;font-size:14px;color:var(--mute);font-weight:600}
+  #bk{display:none;margin-top:8px}#bk.on{display:grid;gap:6px}
+  </style>
+  <div class="pane" id="p-lg">
+    <form class="form" id="logForm">
+      <div class="seg" id="lType"><button type="button" class="on">Sighting</button><button type="button">Trail cam</button><button type="button">Harvest</button></div>
+      <div class="row">
+        <label>When<input class="inp" type="datetime-local" id="lWhen"></label>
+        <label>Stand<select class="inp" id="lStand"></select></label>
+      </div>
+      <div class="row3">
+        <label>Bucks<input class="inp" type="number" min="0" inputmode="numeric" id="lBucks" value="0"></label>
+        <label>Does<input class="inp" type="number" min="0" inputmode="numeric" id="lDoes" value="0"></label>
+        <label>Other<input class="inp" type="number" min="0" inputmode="numeric" id="lOther" value="0"></label>
+      </div>
+      <label>Notes<textarea class="inp" id="lNotes" placeholder="8-pt chasing a doe, came in from the creek bottom"></textarea></label>
+      <button class="ib or" type="submit" id="lSave">Log it with the weather</button>
+      <span class="mute" id="lMsg" style="font-size:13px"></span>
+    </form>
+
+    <h2>Patterns <small id="patN"></small></h2>
+    <div class="pat" id="patterns"></div>
+
+    <h2>Entries <small><button class="ib" id="bkBtn" style="height:30px">Backup</button></small></h2>
+    <div id="bk">
+      <textarea class="inp" id="bkTxt" style="height:90px" placeholder="Paste a backup here to restore"></textarea>
+      <div class="acts"><button class="ib" id="bkCopy">Copy backup</button><button class="ib" id="bkLoad">Restore pasted backup</button></div>
+      <span class="mute" id="bkMsg" style="font-size:13px"></span>
+    </div>
+    <div id="entries"></div>
+  </div>
+</section>
+</div>
+
+<script src="lib/leaflet.js"></script>
+<script>window.L||document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>')</script>
+<script src="lib/suncalc.js"></script>
+<script>window.SunCalc||document.write('<script src="https://cdn.jsdelivr.net/npm/suncalc@1.9.0/suncalc.js"><\/script>')</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DIRS = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const card = d => DIRS[Math.round(((d % 360) + 360) % 360 / 22.5) % 16];
+const D8 = ['N','NE','E','SE','S','SW','W','NW'];
+const card8 = d => D8[Math.round(((d % 360) + 360) % 360 / 45) % 8];
+const WX = c => c===0?'Clear':c<=2?'Partly cloudy':c===3?'Overcast':c<=48?'Fog':c<=57?'Drizzle':c<=67?'Rain':c<=77?'Snow':c<=82?'Showers':c<=86?'Snow showers':'Storms';
+const angDiff = (a,b) => { const d = Math.abs(((a-b)%360+360)%360); return d > 180 ? 360-d : d; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+
+// ---------- state (keys kept from first version so saved spots carry over) ----------
+let pos = store.get('hw_last', {lat:34.5, lon:-91.55});
+let stands = store.get('hw_spots', []).map(s => ({id:s.id||uid(), name:s.name, lat:s.lat, lon:s.lon, deer:s.deer||[], notes:s.notes||''}));
+let log = store.get('hw_log', []);
+let data = null, idx = 0, timer = null, satellite = store.get('hw_sat', true), openEd = null;
+const saveStands = () => store.set('hw_spots', stands);
+const saveLog = () => store.set('hw_log', log);
+saveStands();
+
+// ---------- wind verdict ----------
+// deer: list of bearings (deg) from the stand toward where deer come from
+function verdict(st, from, spd){
+  if (!st.deer.length) return {k:'na', t:'Set deer directions'};
+  const to = (from + 180) % 360;
+  const worst = Math.min(...st.deer.map(d => angDiff(to, d)));
+  if (worst < 45) return {k:'bad', t:'Bad wind', why:`scent blows toward ${card8(st.deer.find(d=>angDiff(to,d)===worst))}`};
+  if (worst < 90 || spd < 3) return {k:'ok', t:'Marginal', why: spd < 3 ? 'light wind may swirl' : `scent crosses the ${card8(st.deer.find(d=>angDiff(to,d)===worst))} side`};
+  return {k:'good', t:'Good wind', why:`scent blows ${card8(to)}, away from deer`};
+}
+
+// ---------- map ----------
+const map = L.map('map', {zoomControl:false}).setView([pos.lat, pos.lon], 15);
+const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Imagery © Esri'});
+const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, attribution:'© OpenTopoMap, © OpenStreetMap'});
+(satellite ? sat : topo).addTo(map);
+$('layerBtn').textContent = satellite ? 'Topo' : 'Satellite';
+$('layerBtn').onclick = () => {
+  satellite = !satellite; store.set('hw_sat', satellite);
+  if (satellite){ map.removeLayer(topo); sat.addTo(map); } else { map.removeLayer(sat); topo.addTo(map); }
+  $('layerBtn').textContent = satellite ? 'Topo' : 'Satellite';
+};
+const pin = L.marker([pos.lat, pos.lon], {icon:L.divIcon({className:'', html:'<div class="pin"></div>', iconSize:[22,22], iconAnchor:[11,11]}), draggable:true, zIndexOffset:1000}).addTo(map);
+const cone = L.polygon([], {color:'#ff6a13', weight:1, fillColor:'#ff6a13', fillOpacity:.22, interactive:false}).addTo(map);
+const arrows = L.layerGroup().addTo(map);
+const standLayer = L.layerGroup().addTo(map);
+
+function setPos(lat, lon, recenter, reload = true){
+  pos = {lat:+(+lat).toFixed(5), lon:+(+lon).toFixed(5)};
+  store.set('hw_last', pos);
+  pin.setLatLng([pos.lat, pos.lon]);
+  if (recenter) map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 15));
+  $('coord').textContent = pos.lat.toFixed(4) + ', ' + pos.lon.toFixed(4);
+  if (reload) load(); else render();
+}
+const curStand = () => stands.find(s => s.id === $('spots').value);
+map.on('click', e => { $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng); });
+pin.on('dragend', () => { const ll = pin.getLatLng(); $('spots').value=''; setPos(ll.lat, ll.lng); });
+
+$('locBtn').onclick = () => {
+  if (!navigator.geolocation){ $('status').textContent = 'Location not available'; return; }
+  $('status').textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(
+    p => { $('spots').value=''; setPos(p.coords.latitude, p.coords.longitude, true); },
+    () => { $('status').textContent = 'Location blocked — tap the map instead'; },
+    {enableHighAccuracy:true, timeout:15000}
+  );
+};
+
+// ---------- tabs ----------
+document.querySelector('.tabs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + b.dataset.p));
+  if (b.dataset.p === 'lg') drawLog();
+};
+
+// ---------- stands: save / pick ----------
+function drawSpots(){
+  const v = $('spots').value;
+  $('spots').innerHTML = '<option value="">Stands…</option>' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  $('spots').value = stands.some(s=>s.id===v) ? v : '';
+  $('lStand').innerHTML = '<option value="">Pin location</option>' + stands.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+}
+$('spots').onchange = () => { const s = curStand(); if (s) setPos(s.lat, s.lon, true); };
+$('saveBtn').onclick = () => { $('saveBox').classList.toggle('on'); $('saveName').value=''; $('saveName').focus(); };
+$('saveX').onclick = () => $('saveBox').classList.remove('on');
+$('saveOk').onclick = () => {
+  const name = $('saveName').value.trim() || ('Stand ' + (stands.length+1));
+  const s = {id:uid(), name, lat:pos.lat, lon:pos.lon, deer:[], notes:''};
+  stands.push(s); saveStands(); drawSpots();
+  $('spots').value = s.id; $('saveBox').classList.remove('on');
+  openEd = s.id; showTab('st'); render();
+};
+function showTab(p){ document.querySelector(`.tabs button[data-p="${p}"]`).click(); }
+
+// ---------- weather ----------
+async function load(){
+  $('status').textContent = 'Updating…';
+  const vars = 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m';
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}&hourly=${vars}&daily=sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&timeformat=unixtime&forecast_days=7`;
+  try{
+    const r = await fetch(url); if (!r.ok) throw new Error(r.status);
+    const keep = data ? data.hourly.time[idx] : null;
+    data = await r.json();
+    const t = data.hourly.time, nowS = Date.now()/1000;
+    let i = keep ? t.indexOf(keep) : -1;
+    if (i < 0) i = t.findIndex(x => x > nowS - 3600);
+    $('slider').max = t.length - 1;
+    idx = Math.max(0, i); $('slider').value = idx;
+    drawDays(); render();
+    $('status').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  }catch(e){
+    $('status').textContent = 'No weather — check signal';
+    drawStandsMap();
+  }
+}
+
+const off = () => data ? data.utc_offset_seconds : 0;
+const loc = s => new Date((s + off()) * 1000);
+const hm = s => { const d = loc(s); let h = d.getUTCHours(), m = d.getUTCMinutes(); const ap = h<12?'a':'p'; h = h%12||12; return h + (m?':'+String(m).padStart(2,'0'):'') + ap; };
+const dayName = s => loc(s).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric', timeZone:'UTC'});
+const dayKey = s => { const d = loc(s); return d.getUTCFullYear()+'-'+d.getUTCMonth()+'-'+d.getUTCDate(); };
+const dayHours = () => { const k = dayKey(data.hourly.time[idx]), a = []; data.hourly.time.forEach((s,j)=>{ if (dayKey(s)===k) a.push(j); }); return a; };
+
+function drawDays(){
+  $('days').innerHTML = data.daily.time.map((s,i)=>`<button data-d="${i}">${i===0?'Today':dayName(s).split(',')[0]+' '+loc(s).getUTCDate()}</button>`).join('');
+}
+$('days').onclick = e => {
+  const b = e.target.closest('button'); if (!b || !data) return;
+  const d = +b.dataset.d, target = data.daily.sunrise[d] - 3600;
+  let i = data.hourly.time.findIndex(x => x >= target);
+  if (i < 0) i = data.hourly.time.findIndex(x => x >= data.daily.time[d]);
+  stop(); setIdx(i);
+};
+function setIdx(i){ if (!data) return; idx = Math.max(0, Math.min(data.hourly.time.length-1, i)); $('slider').value = idx; render(); }
+$('slider').oninput = e => { stop(); setIdx(+e.target.value); };
+function stop(){ clearInterval(timer); timer = null; $('play').textContent = '▶'; }
+$('play').onclick = () => {
+  if (!data) return;
+  if (timer) return stop();
+  $('play').textContent = '❚❚';
+  timer = setInterval(() => { if (idx >= data.hourly.time.length-1) return stop(); setIdx(idx+1); }, 600);
+};
+
+function dest(lat, lon, m, brg){
+  const b = brg*Math.PI/180;
+  return [lat + (m*Math.cos(b))/111320, lon + (m*Math.sin(b))/(111320*Math.cos(lat*Math.PI/180))];
+}
+const arrowSvg = (deg, size, color) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="transform:rotate(${deg}deg)"><path d="M12 2 L19 20 L12 16 L5 20 Z" fill="${color}" stroke="#000" stroke-opacity=".4" stroke-width="1"/></svg>`;
+const VCOL = {good:'#9fd356', ok:'#ffc23d', bad:'#ff5a4f', na:'#6f7a63'};
+
+function render(){
+  if (!data) return;
+  const H = data.hourly, i = idx, s = H.time[i];
+  const spd = H.wind_speed_10m[i], gust = H.wind_gusts_10m[i], from = H.wind_direction_10m[i], to = (from+180)%360;
+
+  $('when').textContent = dayName(s) + ' · ' + hm(s);
+  [...$('days').children].forEach((b,k)=> b.classList.toggle('on', dayKey(data.daily.time[k]) === dayKey(s)));
+
+  $('wspd').innerHTML = `${Math.round(spd)} <small>mph from ${card(from)}</small>`;
+  $('scentTxt').innerHTML = `Gusts ${Math.round(gust)} mph · your scent drifts <b>${card(to)}</b> (${Math.round(to)}°).`;
+  $('dial').innerHTML = `<circle cx="50" cy="50" r="46" fill="#1b1f17" stroke="#3a4234" stroke-width="2"/>
+    ${['N','E','S','W'].map((t,k)=>{const a=k*Math.PI/2;return `<text x="${50+36*Math.sin(a)}" y="${50-36*Math.cos(a)+5}" text-anchor="middle" font-size="13" fill="${t==='N'?'#ff6a13':'#a9b19d'}" font-weight="700">${t}</text>`}).join('')}
+    <g transform="rotate(${to} 50 50)"><path d="M50 18 L60 50 L50 44 L40 50 Z" fill="#ff6a13"/><rect x="47" y="48" width="6" height="30" rx="3" fill="#eef0e8"/></g>`;
+
+  const len = 150 + Math.min(spd, 25) * 22;
+  const spread = spd < 4 ? 60 : Math.min(45, 18 + (gust - spd) * 1.5);
+  const pts = [[pos.lat, pos.lon]];
+  for (let a = -spread; a <= spread + .01; a += spread/6) pts.push(dest(pos.lat, pos.lon, len, to + a));
+  cone.setLatLngs(pts);
+
+  arrows.clearLayers();
+  for (const [dx, dy] of [[-1,-1],[1,-1],[-1,1],[1,1],[0,-1.4],[0,1.4],[-1.4,0],[1.4,0]]){
+    const p = dest(pos.lat, pos.lon, 260*Math.hypot(dx,dy), Math.atan2(dx,-dy)*180/Math.PI);
+    arrows.addLayer(L.marker(p, {interactive:false, icon:L.divIcon({className:'warrow', html:arrowSvg(to, 26, '#ffffffd9'), iconSize:[26,26], iconAnchor:[13,13]})}));
+  }
+
+  $('t').textContent = Math.round(H.temperature_2m[i]) + '°';
+  $('fl').textContent = Math.round(H.apparent_temperature[i]) + '°';
+  $('pp').textContent = (H.precipitation_probability[i] ?? 0) + '%';
+  $('cc').textContent = H.cloud_cover[i] + '%';
+  $('pr').textContent = (H.pressure_msl[i]*0.02953).toFixed(2);
+  const dp = H.pressure_msl[i] - H.pressure_msl[Math.max(0, i-3)];
+  $('ptr').textContent = Math.abs(dp) < 0.5 ? 'Steady' : (dp > 0 ? '▲ Rising' : '▼ Falling');
+  $('ptr').style.color = Math.abs(dp) < 0.5 ? '' : dp > 0 ? 'var(--good)' : 'var(--warn)';
+  $('rh').textContent = H.relative_humidity_2m[i] + '%';
+  $('sky').textContent = WX(H.weather_code[i]);
+
+  drawStrip(); drawSolunar(); drawStands(); drawStandsMap();
+}
+
+function drawStrip(){
+  const H = data.hourly, hrs = dayHours();
+  const max = Math.max(15, ...hrs.map(k=>H.wind_gusts_10m[k]));
+  $('strip').style.gridTemplateColumns = `repeat(${hrs.length},minmax(0,1fr))`;
+  $('strip').innerHTML = hrs.map(k=>{
+    const h = loc(H.time[k]).getUTCHours();
+    return `<button data-k="${k}" class="${k===idx?'on':''}" aria-label="${hm(H.time[k])} ${Math.round(H.wind_speed_10m[k])} mph">
+      ${arrowSvg((H.wind_direction_10m[k]+180)%360, 12, k===idx?'#ff6a13':'#eef0e8')}
+      <i style="height:${Math.max(4, H.wind_speed_10m[k]/max*62)}px"></i>
+      <em>${h%6===0 ? (h===0?'12a':h===12?'12p':h<12?h+'a':(h-12)+'p') : ''}</em></button>`;
+  }).join('');
+}
+$('strip').onclick = e => { const b = e.target.closest('button'); if (b){ stop(); setIdx(+b.dataset.k); } };
+
+// ---------- solunar ----------
+function solunar(dayStartUtc, lat, lon){
+  let maxA=-9, maxT=0, minA=9, minT=0, prev=null; const rise=[], set=[];
+  for (let m=0; m<=1440; m+=5){
+    const ts = dayStartUtc + m*60;
+    const a = SunCalc.getMoonPosition(new Date(ts*1000), lat, lon).altitude;
+    if (a > maxA){ maxA=a; maxT=ts; }
+    if (a < minA){ minA=a; minT=ts; }
+    if (prev !== null){ if (prev<0 && a>=0) rise.push(ts); if (prev>=0 && a<0) set.push(ts); }
+    prev = a;
+  }
+  return {majors:[maxT, minT].sort((a,b)=>a-b), minors:[...rise, ...set].sort((a,b)=>a-b), rise:rise[0], set:set[0]};
+}
+const phaseName = ph => ph<.03||ph>.97?'New moon':ph<.22?'Waxing crescent':ph<.28?'First quarter':ph<.47?'Waxing gibbous':ph<.53?'Full moon':ph<.72?'Waning gibbous':ph<.78?'Last quarter':'Waning crescent';
+function drawSolunar(){
+  const H = data.hourly, s = H.time[idx];
+  const di = data.daily.time.findIndex(d => dayKey(d) === dayKey(s));
+  if (di < 0) return;
+  const d0 = data.daily.time[di], sr = data.daily.sunrise[di], ss = data.daily.sunset[di];
+  const sol = solunar(d0, pos.lat, pos.lon);
+  const ill = SunCalc.getMoonIllumination(new Date((d0+43200)*1000));
+  const ph = ill.phase, phName = phaseName(ph);
+  $('phase').textContent = `${phName} · ${Math.round(ill.fraction*100)}% lit`;
+  const rng = (c, half) => hm(c - half) + '–' + hm(c + half);
+  $('solar').innerHTML = [
+    ['Sunrise / sunset', hm(sr) + ' / ' + hm(ss)],
+    ['Shooting light', hm(sr-1800) + ' – ' + hm(ss+1800)],
+    ['Major periods', sol.majors.map(t=>rng(t,3600)).join(', ')],
+    ['Minor periods', sol.minors.length ? sol.minors.map(t=>rng(t,1800)).join(', ') : 'None today'],
+    ['Moonrise', sol.rise ? hm(sol.rise) : '—'],
+    ['Moonset', sol.set ? hm(sol.set) : '—']
+  ].map(([a,b])=>`<div class="per"><span>${a}</span><b>${b}</b></div>`).join('');
+
+  let score = 2; const why = [];
+  const near = (t, c, half) => Math.abs(t - c) <= half;
+  if (sol.majors.some(c=>near(s,c,3600))){ score+=1.2; why.push('major period'); }
+  else if (sol.minors.some(c=>near(s,c,1800))){ score+=.6; why.push('minor period'); }
+  if (near(s,sr,5400) || near(s,ss,5400)){ score+=1; why.push(near(s,sr,5400)?'around sunrise':'around sunset'); }
+  if (ph<.08||ph>.92||Math.abs(ph-.5)<.08){ score+=.4; why.push(phName.toLowerCase()); }
+  const spd = H.wind_speed_10m[idx];
+  if (spd<=10){ score+=.4; why.push('light wind'); } else if (spd>18){ score-=1; why.push('high wind'); }
+  const dp = H.pressure_msl[idx]-H.pressure_msl[Math.max(0, idx-3)];
+  if (dp<-0.5 && dp>-3){ score+=.5; why.push('pressure falling ahead of a front'); }
+  else if (dp>=0.5){ score+=.3; why.push('pressure rising'); }
+  if ((H.precipitation_probability[idx]??0)>=70){ score-=.8; why.push('likely rain'); }
+  if (s < sr-1800 || s > ss+1800){ score-=1; why.push('outside shooting light'); }
+  const n = Math.max(1, Math.min(5, Math.round(score)));
+  $('stars').textContent = '★'.repeat(n) + '☆'.repeat(5-n);
+  $('rateWhy').textContent = 'Movement estimate for ' + hm(s) + (why.length ? ': ' + why.join(', ') + '.' : '.');
+}
+
+// ---------- stands tab ----------
+function drawStandsMap(){
+  standLayer.clearLayers();
+  const H = data && data.hourly;
+  for (const st of stands){
+    const v = H ? verdict(st, H.wind_direction_10m[idx], H.wind_speed_10m[idx]) : {k:'na'};
+    standLayer.addLayer(L.marker([st.lat, st.lon], {icon:L.divIcon({className:'', html:`<div class="stand" style="background:${VCOL[v.k]}"></div>`, iconSize:[16,16], iconAnchor:[8,8]})})
+      .bindTooltip(esc(st.name), {permanent:true, direction:'right', offset:[10,0], className:'lbl'})
+      .on('click', () => { $('spots').value = st.id; setPos(st.lat, st.lon, false); showTab('st'); }));
+  }
+}
+function drawStands(){
+  const H = data.hourly, from = H.wind_direction_10m[idx], spd = H.wind_speed_10m[idx];
+  if (!stands.length){
+    $('bestNow').innerHTML = 'No stands yet. Drop the pin on a stand and tap <b>＋</b> to save it.';
+    $('standList').innerHTML = ''; return;
+  }
+  const vs = stands.map(st => ({st, v:verdict(st, from, spd)}));
+  const good = vs.filter(x=>x.v.k==='good').map(x=>esc(x.st.name));
+  $('bestNow').innerHTML = `At ${hm(H.time[idx])} the wind is ${Math.round(spd)} mph from ${card(from)}. ` +
+    (good.length ? `Good to sit: <b>${good.join(', ')}</b>.` : vs.some(x=>x.v.k==='na') ? 'Set deer directions on your stands to rate them.' : 'No stand has a clean wind this hour.');
+
+  const hrs = dayHours();
+  $('standList').innerHTML = vs.map(({st, v}) => {
+    const dots = hrs.map(k => { const vv = verdict(st, H.wind_direction_10m[k], H.wind_speed_10m[k]); return `<i class="${k===idx?'cur':''}" style="background:${VCOL[vv.k]}" title="${hm(H.time[k])}"></i>`; }).join('');
+    const goodHrs = hrs.filter(k => verdict(st, H.wind_direction_10m[k], H.wind_speed_10m[k]).k==='good');
+    const rose = [7,0,1,6,-1,2,5,4,3].map(n => n<0 ? `<span>Deer come from</span>` : `<button type="button" data-b="${n*45}" class="${st.deer.includes(n*45)?'on':''}">${D8[n]}</button>`).join('');
+    return `<div class="st" data-id="${esc(st.id)}">
+      <header><h3>${esc(st.name)}</h3><span class="verdict v-${v.k}">${v.t}</span></header>
+      ${v.why ? `<p>${esc(v.why)}</p>` : ''}
+      ${st.deer.length ? `<div class="dots" style="grid-template-columns:repeat(${hrs.length},minmax(0,1fr))">${dots}</div><div class="dl"><span>${hm(H.time[hrs[0]])}</span><span>${goodHrs.length} good hrs</span><span>${hm(H.time[hrs[hrs.length-1]])}</span></div>` : ''}
+      ${st.notes ? `<p>${esc(st.notes)}</p>` : ''}
+      <div class="acts"><button class="ib" data-a="go">Show on map</button><button class="ib" data-a="ed">${openEd===st.id?'Done':'Edit'}</button></div>
+      <div class="ed ${openEd===st.id?'on':''}">
+        <div class="rose">${rose}</div>
+        <input class="inp" data-f="name" value="${esc(st.name)}" placeholder="Name" style="margin-bottom:6px">
+        <input class="inp" data-f="notes" value="${esc(st.notes)}" placeholder="Approach / notes, e.g. walk in along the creek">
+        <div class="acts"><button class="ib" data-a="move">Move to pin</button><button class="ib" data-a="del" style="color:var(--bad)">Delete stand</button></div>
+      </div></div>`;
+  }).join('');
+}
+$('standList').onclick = e => {
+  const box = e.target.closest('.st'); if (!box) return;
+  const st = stands.find(s => s.id === box.dataset.id); if (!st) return;
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.b !== undefined){
+    const v = +b.dataset.b;
+    st.deer = st.deer.includes(v) ? st.deer.filter(x=>x!==v) : [...st.deer, v];
+    saveStands(); render(); return;
+  }
+  const a = b.dataset.a;
+  if (a === 'go'){ $('spots').value = st.id; setPos(st.lat, st.lon, true, false); }
+  if (a === 'ed'){ openEd = openEd === st.id ? null : st.id; render(); }
+  if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(); render(); }
+  if (a === 'del'){
+    if (b.dataset.sure){ stands = stands.filter(s => s !== st); saveStands(); drawSpots(); render(); }
+    else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
+  }
+};
+$('standList').onchange = e => {
+  const f = e.target.dataset.f; if (!f) return;
+  const st = stands.find(s => s.id === e.target.closest('.st').dataset.id);
+  st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(); drawSpots(); render();
+};
+
+// ---------- log ----------
+let lType = 'Sighting';
+$('lType').onclick = e => { const b = e.target.closest('button'); if (!b) return; lType = b.textContent; [...$('lType').children].forEach(x=>x.classList.toggle('on', x===b)); };
+const localInput = d => { const p = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+$('lWhen').value = localInput(new Date());
+
+async function weatherAt(lat, lon, ts){
+  const ymd = d => d.toISOString().slice(0,10);
+  const day = new Date(ts*1000), ageDays = (Date.now()/1000 - ts)/86400;
+  const vars = 'temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m';
+  const base = ageDays > 85 ? 'https://archive-api.open-meteo.com/v1/archive' : 'https://api.open-meteo.com/v1/forecast';
+  const a = new Date((ts-86400)*1000), b = new Date((ts+86400)*1000);
+  const url = `${base}?latitude=${lat}&longitude=${lon}&hourly=${vars}&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&timeformat=unixtime&start_date=${ymd(a)}&end_date=${ymd(b)}`;
+  const r = await fetch(url); if (!r.ok) throw new Error(r.status);
+  const j = await r.json(), H = j.hourly;
+  let k = 0, best = 1e12;
+  H.time.forEach((t,n)=>{ const d = Math.abs(t-ts); if (d < best && H.wind_speed_10m[n] != null){ best = d; k = n; } });
+  const p0 = H.pressure_msl[Math.max(0,k-3)], dp = H.pressure_msl[k] - p0;
+  return {temp:Math.round(H.temperature_2m[k]), spd:Math.round(H.wind_speed_10m[k]), gust:Math.round(H.wind_gusts_10m[k]), from:Math.round(H.wind_direction_10m[k]),
+    inHg:+(H.pressure_msl[k]*0.02953).toFixed(2), trend: Math.abs(dp)<0.5 ? 'Steady' : dp>0 ? 'Rising' : 'Falling', off:j.utc_offset_seconds};
+}
+
+$('logForm').onsubmit = async e => {
+  e.preventDefault();
+  const when = new Date($('lWhen').value || Date.now());
+  const ts = Math.round(when.getTime()/1000);
+  const st = stands.find(s => s.id === $('lStand').value);
+  const lat = st ? st.lat : pos.lat, lon = st ? st.lon : pos.lon;
+  const ent = {id:uid(), ts, type:lType, standId:st?st.id:null, standName:st?st.name:'Pin '+lat.toFixed(3)+', '+lon.toFixed(3), lat, lon,
+    bucks:+$('lBucks').value||0, does:+$('lDoes').value||0, other:+$('lOther').value||0, notes:$('lNotes').value.trim(), wx:null};
+  const ill = SunCalc.getMoonIllumination(when); ent.moon = phaseName(ill.phase);
+  $('lSave').disabled = true; $('lMsg').textContent = 'Getting the weather for that time…';
+  try { ent.wx = await weatherAt(lat, lon, ts); $('lMsg').textContent = 'Logged.'; }
+  catch(err){ $('lMsg').textContent = 'Logged without weather (no signal). Tap "Add weather" on it later.'; }
+  log.unshift(ent); log.sort((a,b)=>b.ts-a.ts); saveLog();
+  $('lSave').disabled = false; $('lNotes').value = ''; $('lBucks').value = 0; $('lDoes').value = 0; $('lOther').value = 0; $('lWhen').value = localInput(new Date());
+  drawLog();
+};
+
+function fmtWhen(ts){ return new Date(ts*1000).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}); }
+function drawLog(){
+  $('entries').innerHTML = log.length ? log.map(e => {
+    const n = e.bucks + e.does + e.other;
+    const w = e.wx ? `${e.wx.spd} mph ${card(e.wx.from)} · ${e.wx.temp}° · ${e.wx.inHg} ${e.wx.trend.toLowerCase()}` : 'No weather saved';
+    return `<div class="ent" data-id="${esc(e.id)}"><div>
+      <b>${esc(e.type)} · ${n} deer</b> <span class="mute" style="font-size:13px">${e.bucks}B ${e.does}D${e.other?' '+e.other+'O':''}</span>
+      <p>${esc(fmtWhen(e.ts))} · ${esc(e.standName)}</p>
+      <p>${esc(w)} · ${esc(e.moon||'')}</p>
+      ${e.notes ? `<p>${esc(e.notes)}</p>` : ''}</div>
+      <div>${e.wx ? '' : '<button data-a="wx">Add weather</button>'}<button data-a="del" aria-label="Delete entry">✕</button></div></div>`;
+  }).join('') : '<p class="mute">No entries yet. Log every sit, even blank ones with 0 deer, so the patterns mean something.</p>';
+  drawPatterns();
+}
+$('entries').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const ent = log.find(x => x.id === b.closest('.ent').dataset.id); if (!ent) return;
+  if (b.dataset.a === 'del'){
+    if (b.dataset.sure){ log = log.filter(x => x !== ent); saveLog(); drawLog(); }
+    else { b.dataset.sure = 1; b.textContent = 'Delete?'; }
+  }
+  if (b.dataset.a === 'wx'){
+    b.textContent = '…';
+    try { ent.wx = await weatherAt(ent.lat, ent.lon, ent.ts); saveLog(); drawLog(); } catch(err){ b.textContent = 'No signal'; }
+  }
+};
+
+function bars(rows){
+  const max = Math.max(1, ...rows.map(r=>r[1]));
+  return `<div class="bars">${rows.map(([k,v,extra])=>`<div class="bar"><span>${esc(k)}</span><div><i style="width:${v/max*100}%"></i></div><em>${v}${extra||''}</em></div>`).join('')}</div>`;
+}
+function drawPatterns(){
+  const wx = log.filter(e => e.wx);
+  $('patN').textContent = log.length ? `${log.length} entries · deer per entry` : '';
+  if (!wx.length){ $('patterns').innerHTML = '<p class="mute">Patterns show up here once you have a few entries with weather.</p>'; return; }
+  const avg = (list) => list.length ? +(list.reduce((a,e)=>a+e.bucks+e.does+e.other,0)/list.length).toFixed(1) : 0;
+  const by = (keyFn, keys) => keys.map(k => { const l = wx.filter(e => keyFn(e) === k); return [k, avg(l), ` (${l.length})`]; }).filter(r => r[2] !== ' (0)');
+  const hourOf = e => { const d = new Date((e.ts + (e.wx.off||0))*1000).getUTCHours(); return d<6?'Night':d<9?'Early AM':d<12?'Late AM':d<15?'Midday':d<18?'Afternoon':d<21?'Evening':'Night'; };
+  const spdB = e => e.wx.spd<5?'0–4 mph':e.wx.spd<10?'5–9 mph':e.wx.spd<15?'10–14 mph':'15+ mph';
+  const tB = e => e.wx.temp<30?'Under 30°':e.wx.temp<45?'30–44°':e.wx.temp<60?'45–59°':'60°+';
+  const bucks = log.filter(e=>e.bucks>0 && e.wx);
+  $('patterns').innerHTML = [
+    ['Wind from', by(e=>card8(e.wx.from), D8)],
+    ['Time of day', by(hourOf, ['Early AM','Late AM','Midday','Afternoon','Evening','Night'])],
+    ['Pressure', by(e=>e.wx.trend, ['Falling','Steady','Rising'])],
+    ['Wind speed', by(spdB, ['0–4 mph','5–9 mph','10–14 mph','15+ mph'])],
+    ['Temperature', by(tB, ['Under 30°','30–44°','45–59°','60°+'])],
+    ['By stand', by(e=>e.standName, [...new Set(wx.map(e=>e.standName))])]
+  ].map(([h, rows]) => `<div><h3>${h}</h3>${bars(rows)}</div>`).join('') +
+  (bucks.length ? `<div><h3>Buck sightings</h3><p class="mute" style="margin:0;font-size:13px">${bucks.length} entries with bucks. Most common wind: ${(()=>{const c={};bucks.forEach(e=>{const k=card8(e.wx.from);c[k]=(c[k]||0)+1});return Object.entries(c).sort((a,b)=>b[1]-a[1])[0][0];})()}.</p></div>` : '');
+}
+
+$('bkBtn').onclick = () => $('bk').classList.toggle('on');
+$('bkCopy').onclick = async () => {
+  const txt = JSON.stringify({app:'HuntWrx', v:1, stands, log});
+  $('bkTxt').value = txt;
+  try { await navigator.clipboard.writeText(txt); $('bkMsg').textContent = 'Copied. Paste it into a note or email to yourself.'; }
+  catch(e){ $('bkTxt').select(); $('bkMsg').textContent = 'Select the text above and copy it.'; }
+};
+$('bkLoad').onclick = () => {
+  try {
+    const j = JSON.parse($('bkTxt').value);
+    if (!Array.isArray(j.stands) || !Array.isArray(j.log)) throw 0;
+    const sIds = new Set(stands.map(s=>s.id)), lIds = new Set(log.map(e=>e.id));
+    j.stands.forEach(s => { if (!sIds.has(s.id)) stands.push({deer:[], notes:'', ...s}); });
+    j.log.forEach(e => { if (!lIds.has(e.id)) log.push(e); });
+    log.sort((a,b)=>b.ts-a.ts); saveStands(); saveLog(); drawSpots(); drawLog(); render();
+    $('bkMsg').textContent = `Restored. ${stands.length} stands, ${log.length} entries.`;
+  } catch(e){ $('bkMsg').textContent = "That doesn't look like a HuntWrx backup."; }
+};
+
+window.addEventListener('keydown', e => {
+  if (!data || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range') return;
+  if (e.key==='ArrowRight'){ stop(); setIdx(idx+1); } if (e.key==='ArrowLeft'){ stop(); setIdx(idx-1); }
+});
+
+drawSpots();
+setPos(pos.lat, pos.lon);
+}
+</script>
+</body>
+</html>
