@@ -78,6 +78,8 @@ td.n,th.n{text-align:right}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 80px);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:90vw}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
+.locked{opacity:.55;pointer-events:none}
+.card.submitted{border-color:var(--green2);background:var(--soft)}
 .invdoc{background:#fff;color:#111;border:1px solid var(--line);border-radius:var(--radius);padding:18px;font-size:14px}
 .invdoc .muted{color:#666}
 @media(max-width:520px){.invdoc{padding:12px}.invtable td,.invtable th{font-size:11px;padding:5px 2px}.invtable td:nth-child(3){min-width:90px}}
@@ -338,7 +340,8 @@ function renderToday(){
 
   const list=h("div",{}, S.uploads.length? S.uploads.map(uploadItem) : h("div",{class:"muted"},"No photos yet. Snap each scale ticket as you go, and every fuel or parts receipt."));
 
-  $app().replaceChildren(
+  const submitted=!!sh.submitted_at;
+  const editable=h("div",{class:submitted?"locked":""},
     h("div",{class:"card"},
       h("div",{class:"row"},h("div",{},h("label",{},"Date"),dateIn),h("div",{},h("label",{},"Truck"),truckSel)),
       h("div",{class:"row"},h("div",{},h("label",{},"Start time"),startIn),h("div",{},h("label",{},"End time"),endIn)),
@@ -354,13 +357,23 @@ function renderToday(){
       h("h3",{},"Today's photos ("+S.uploads.length+")"), list
     ),
     S.shift? manualCard(S.shift, renderToday) : h("div",{class:"card"},h("h2",{},"Type in a load"),h("p",{class:"muted"},"Ticket won't scan? Add it by hand."),
-      h("button",{class:"btn alt",onclick:async()=>{ try{ await ensureShift(); renderToday(); }catch(e){ toast(e.message); } }},"＋ Add a load")),
+      h("button",{class:"btn alt",onclick:async()=>{ try{ await ensureShift(); renderToday(); }catch(e){ toast(e.message); } }},"＋ Add a load")));
+  $app().replaceChildren(
+    submitted?h("div",{class:"card submitted"},
+      h("div",{class:"t"},"✅ Submitted to the office"),
+      h("div",{class:"muted"},fmtDate(sh.work_date)+" at "+fmtTime(sh.submitted_at)),
+      h("button",{class:"btn alt",onclick:unsubmitDay},"Make a change")):null,
+    editable,
     h("div",{class:"card"},
       h("h2",{},"Haul log"),
-      h("button",{class:"btn",id:"buildBtn",disabled:S.busy.log,onclick:buildLog},
-        S.busy.log?[h("span",{class:"spin"})," Building…"]:(sh.haul_log?"↻ Rebuild haul log":"✨ Build haul log")),
-      sh.haul_log? renderLog(sh.haul_log, sh) : h("p",{class:"muted"},"When you're done for the day, tap Build. It turns your times, tickets, typed-in loads and receipts into the day's haul log for the office.")
-    )
+      submitted?null:h("button",{class:"btn alt",id:"buildBtn",disabled:S.busy.log,onclick:buildLog},
+        S.busy.log?[h("span",{class:"spin"})," Building…"]:(sh.haul_log?"↻ Rebuild haul log":"✨ Preview haul log")),
+      sh.haul_log? renderLog(sh.haul_log, sh) : h("p",{class:"muted"},"Preview shows your times, tickets, typed-in loads and receipts as the day's haul log.")
+    ),
+    submitted?null:h("div",{class:"card"},
+      h("button",{class:"btn",style:"font-size:18px;padding:18px",disabled:S.busy.submit,onclick:submitDay},
+        S.busy.submit?[h("span",{class:"spin"})," Submitting…"]:"✔ Submit day to office"),
+      h("p",{class:"muted center"},"Tap when you're done. The office gets your haul log, tickets and receipts."))
   );
 }
 function uploadItem(u){
@@ -413,6 +426,30 @@ function replaceUpload(u){
 async function reread(u){ replaceUpload({...u,status:"new"}); try{ const r=await callAI({action:"extract",upload_id:u.id}); replaceUpload(r.upload);}catch(e){ replaceUpload({...u,status:"error",extracted:{error:e.message}}); } }
 async function addNote(u){ const n=prompt("Note for this photo (e.g. 'load 3, Y Camp', 'DEF only')",u.note||""); if(n==null) return; const {data}=await sb.from("hh_uploads").update({note:n}).eq("id",u.id).select().single(); if(data) replaceUpload(data); }
 async function delUpload(u){ if(!confirm("Delete this photo?")) return; await sb.storage.from("hh-agri").remove([u.storage_path]); await sb.from("hh_uploads").delete().eq("id",u.id); S.uploads=S.uploads.filter(x=>x.id!==u.id); renderToday(); }
+async function submitDay(){
+  try{ await ensureShift(); }catch(e){ return toast(e.message); }
+  const sh=S.shift;
+  if(!(sh.manual_loads||[]).length && !S.uploads.length && !confirm("No loads, tickets or receipts entered. Submit anyway?")) return;
+  if(!sh.end_time){
+    if(!confirm("No end time yet. Use right now as your end time?")) return;
+    await saveShift({end_time:new Date().toISOString()});
+  }
+  S.busy.submit=true; renderToday();
+  try{
+    const stale=!sh.haul_log || (sh.log_built_at && sh.updated_at && new Date(sh.updated_at)>new Date(sh.log_built_at));
+    if(stale) await buildFor(S.shift);
+    const { data, error } = await sb.from("hh_shifts").update({submitted_at:new Date().toISOString()}).eq("id",S.shift.id).select().single();
+    if(error) throw error;
+    S.shift=data; toast("Submitted – thanks!");
+  }catch(e){ toast(e.message||String(e)); }
+  S.busy.submit=false; renderToday(); window.scrollTo(0,0);
+}
+async function unsubmitDay(){
+  if(!confirm("Reopen this day to make changes? You'll need to submit again when done.")) return;
+  const { data, error } = await sb.from("hh_shifts").update({submitted_at:null}).eq("id",S.shift.id).select().single();
+  if(error) return toast(error.message);
+  S.shift=data; renderToday();
+}
 async function buildLog(){
   if(!S.shift){ try{ await ensureShift(); }catch(e){ return toast(e.message); } }
   S.busy.log=true; renderToday();
@@ -615,12 +652,12 @@ async function buildFor(shift){
 /* ---------- history ---------- */
 async function loadHistory(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
-  const { data } = await sb.from("hh_shifts").select("id,work_date,truck,start_time,end_time,haul_log").eq("user_id",S.user.id).order("work_date",{ascending:false}).limit(60);
+  const { data } = await sb.from("hh_shifts").select("id,work_date,truck,start_time,end_time,haul_log,submitted_at").eq("user_id",S.user.id).order("work_date",{ascending:false}).limit(60);
   const rows=(data||[]);
   $app().replaceChildren(h("div",{class:"card"},h("h2",{},"My days"),
     rows.length?rows.map(r=>h("div",{class:"dayrow",onclick:()=>{ S.date=r.work_date; go("today"); }},
       h("div",{},h("div",{class:"t"},fmtDate(r.work_date)),h("div",{class:"muted"},[r.truck, fmtTime(r.start_time)+"–"+fmtTime(r.end_time)].filter(Boolean).join(" · "))),
-      h("div",{},r.haul_log?h("span",{class:"pill"},(r.haul_log.totals?.loads??r.haul_log.loads?.length??0)+" loads"):h("span",{class:"pill amber"},"no log"))
+      h("div",{},r.submitted_at?h("span",{class:"pill"},"✔ submitted"):h("span",{class:"pill amber"},"not submitted"))
     )):h("p",{class:"muted"},"No days logged yet.")));
 }
 
@@ -740,7 +777,7 @@ function officeDay(s){
       }
     }},
     h("div",{},h("div",{class:"t"},memberName(s.user_id)+" · "+fmtDate(s.work_date)),h("div",{class:"muted"},[s.truck, fmtTime(s.start_time)+"–"+fmtTime(s.end_time), ups.length+" photos"].join(" · "))),
-    L?h("span",{class:"pill"},(L.totals?.loads??L.loads?.length??0)+" loads"):h("span",{class:"pill amber"},"no log"));
+    h("div",{style:"text-align:right"},s.submitted_at?h("span",{class:"pill"},"✔ submitted"):h("span",{class:"pill amber"},"in progress"),h("div",{class:"muted"},L?(L.totals?.loads??L.loads?.length??0)+" loads":"no log")));
   return h("div",{},row,box);
 }
 function csvCell(v){ v=v==null?"":String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
@@ -847,7 +884,7 @@ async function pullLoads(){
     if(!custMatch(l.customer,B.customer)) continue;
     const key=s.id+":"+(l.n??l.ticket_number);
     if(inThis.has(key)) continue;
-    const unit=rate?.unit||"ton";
+    const lu=norm(l.unit); const unit=rate?.unit|| (lu.includes("cwt")?"cwt":lu.includes("yd")?"cu yd":lu.startsWith("bu")?"bushel":lu.includes("load")?"load":"ton");
     out.push({ key, billedOn:billed[key]||null, pick:!billed[key]&&jobMatch(l,B.job),
       date:s.work_date, ticket:l.ticket_number||"", driver:memberName(s.user_id), truck:s.truck||"",
       description:[l.material,(l.origin||l.destination)?(l.origin||"?")+" → "+(l.destination||"?"):null,l.job].filter(Boolean).join(" · "),
@@ -916,10 +953,16 @@ function renderBuilder(){
       lineRows,
       h("button",{class:"btn alt",onclick:()=>{ const r=curRate(); B.lines.push({description:"",qty:1,unit:r?.unit||"load",rate:r?Number(r.rate):0}); renderBuilder(); }},"＋ Add line by hand")),
     h("div",{class:"card"},
+      h("h2",{},"Fuel surcharge"),
+      h("div",{class:"row",style:"align-items:center"},
+        h("div",{},h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"0",value:B.surchargePct||"",style:"font-size:20px;font-weight:700",onchange:e=>{B.surchargePct=Number(e.target.value)||0;renderBuilder();}})),
+        h("div",{style:"flex:none;font-size:20px;font-weight:700"},"%"),
+        h("div",{style:"text-align:right"},h("div",{class:"muted"},"Adds"),h("b",{style:"font-size:18px"},money(T.sur)))),
+      h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},[0,10,15,20,25,30,78].map(p=>h("button",{class:"btn "+(Number(B.surchargePct)===p?"":"alt ")+"small",onclick:()=>{B.surchargePct=p;renderBuilder();}},p?p+"%":"None"))),
+      h("p",{class:"muted"},"Percent of the hauling subtotal ("+money(T.sub)+"). Shows as its own line on the invoice.")),
+    h("div",{class:"card"},
       h("div",{class:"row"},h("div",{},h("label",{},"Invoice date"),inp("date")),h("div",{},h("label",{},"Terms"),inp("terms","text"))),
-      h("div",{class:"row"},
-        h("div",{},h("label",{},"Fuel surcharge %"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.surchargePct,onchange:e=>{B.surchargePct=Number(e.target.value)||0;renderBuilder();}})),
-        h("div",{},h("label",{},"Adjustment $"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.adjustments,onchange:e=>{B.adjustments=Number(e.target.value)||0;renderBuilder();}}))),
+      h("label",{},"Adjustment $ (use minus for a credit)"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.adjustments,onchange:e=>{B.adjustments=Number(e.target.value)||0;renderBuilder();}}),
       h("label",{},"Notes on invoice"),h("textarea",{value:B.notes,onchange:e=>{B.notes=e.target.value;}}),
       h("table",{style:"margin-top:10px"},h("tbody",{},
         h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(T.sub))),
@@ -976,7 +1019,7 @@ function showInvoice(inv, terms){
         h("td",{class:"n"},num(l.qty,3)+" "+(l.unit||"")),h("td",{class:"n"},money(l.rate)),h("td",{class:"n"},money(l.amount??r2(l.qty*l.rate))))))),
     h("table",{class:"invtot"},h("tbody",{},
       h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(inv.subtotal))),
-      Number(inv.surcharge)?h("tr",{},h("td",{},"Fuel surcharge"),h("td",{class:"n"},money(inv.surcharge))):null,
+      Number(inv.surcharge)?h("tr",{},h("td",{},"Fuel surcharge"+(Number(inv.subtotal)?" ("+r2(inv.surcharge/inv.subtotal*100)+"%)":"")),h("td",{class:"n"},money(inv.surcharge))):null,
       Number(inv.adjustments)?h("tr",{},h("td",{},"Adjustment"),h("td",{class:"n"},money(inv.adjustments))):null,
       h("tr",{class:"grand"},h("td",{},"Total due"),h("td",{class:"n"},money(inv.total))))),
     inv.notes?h("p",{style:"white-space:pre-line"},inv.notes):null,
