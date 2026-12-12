@@ -428,6 +428,7 @@ function drawAcct(){
     $('acct').innerHTML = `<h3>@${esc(AUTH.username || 'hunter')}</h3>
       <span class="mute">${esc(AUTH.email || '')}</span>
       <span class="sync ${syncState.k}">${esc(syncState.t || 'Ready')}${dirty.size ? ` · ${dirty.size} change${dirty.size>1?'s':''} waiting` : ''}</span>
+      <span class="mute" style="font-size:12px">App version ${APP_VERSION}</span>
       <span class="mute" style="font-size:14px">${nS} stand${nS===1?'':'s'} · ${nL} log entr${nL===1?'y':'ies'}. Saved to your account, so they come back after you close the app, clear Safari or switch phones.</span>
       <div class="acts"><button class="ib or" id="aSync">Sync now</button><button class="ib" id="aOut">Log out</button></div>
       ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}`;
@@ -972,6 +973,18 @@ window.addEventListener('keydown', e => {
   if (e.key==='Escape') setFull(false);
   if (e.key==='ArrowRight'){ stop(); setIdx(idx+1); } if (e.key==='ArrowLeft'){ stop(); setIdx(idx-1); }
 });
+
+// ---------- auto-update: fetch the newest page and reload if it changed ----------
+const APP_VERSION = '202612120801';
+async function checkUpdate(){
+  try {
+    const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
+    if (!r.ok) return;
+    const m = (await r.text()).match(/const APP_VERSION = '(\d+)'/);
+    if (m && m[1] !== APP_VERSION){ await fetch(location.pathname, {cache:'reload'}).catch(()=>{}); location.reload(); }
+  } catch(e){}
+}
+if (location.protocol.startsWith('http')){ checkUpdate(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); }); }
 
 drawSpots();
 drawAreas();
