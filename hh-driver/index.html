@@ -79,6 +79,7 @@ td.n,th.n{text-align:right}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
 .locked{opacity:.55;pointer-events:none}
+.jobbar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--soft);border-radius:10px;padding:10px 12px;margin:6px 0 10px}
 .card.submitted{border-color:var(--green2);background:var(--soft)}
 .invdoc{background:#fff;color:#111;border:1px solid var(--line);border-radius:var(--radius);padding:18px;font-size:14px}
 .invdoc .muted{color:#666}
@@ -190,6 +191,7 @@ async function loadMember(){
   if(!S.member.approved) return renderPending();
   const t = await sb.from("hh_trucks").select("*").eq("active",true).order("id");
   S.trucks=t.data||[];
+  await loadCustomers();
   if(S.member.role==="admin"){ const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[]; }
   renderShell();
   go(S.tab);
@@ -276,15 +278,15 @@ function renderShell(){
   setHeader();
   const nav=document.getElementById("nav"); nav.classList.remove("hide");
   const tabs = MODE==="office"
-    ? [["office","🏢","Drivers & days"],["invoices","💵","Invoices"]]
+    ? [["office","🏢","Drivers & days"],["assign","📌","Assign"],["invoices","💵","Invoices"]]
     : [["today","📋","Today"],["history","🗓️","My days"]];
   nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>go(k)},h("span",{},i),l)));
 }
 function go(tab){
-  const ok = MODE==="office" ? ["office","invoices"] : ["today","history"];
+  const ok = MODE==="office" ? ["office","assign","invoices"] : ["today","history"];
   if(!ok.includes(tab) || (MODE==="office" && S.member?.role!=="admin")) tab=HOME;
   S.tab=tab; renderShell();
-  if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else loadOffice();
+  if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else if(tab==="assign") loadAssign(); else loadOffice();
   window.scrollTo(0,0);
 }
 
@@ -294,6 +296,7 @@ async function loadToday(){
   const { data } = await sb.from("hh_shifts").select("*").eq("user_id",S.user.id).eq("work_date",S.date).order("created_at").limit(1);
   S.shift=data?.[0]||null;
   S.uploads=[];
+  await loadMyAssignments();
   if(S.shift){ const u=await sb.from("hh_uploads").select("*").eq("shift_id",S.shift.id).order("created_at"); S.uploads=u.data||[]; await loadThumbs(S.uploads); }
   renderToday();
 }
@@ -359,6 +362,7 @@ function renderToday(){
     S.shift? manualCard(S.shift, renderToday) : h("div",{class:"card"},h("h2",{},"Type in a load"),h("p",{class:"muted"},"Ticket won't scan? Add it by hand."),
       h("button",{class:"btn alt",onclick:async()=>{ try{ await ensureShift(); renderToday(); }catch(e){ toast(e.message); } }},"＋ Add a load")));
   $app().replaceChildren(
+    assignmentCard(),
     submitted?h("div",{class:"card submitted"},
       h("div",{class:"t"},"✅ Submitted to the office"),
       h("div",{class:"muted"},fmtDate(sh.work_date)+" at "+fmtTime(sh.submitted_at)),
@@ -441,6 +445,7 @@ async function submitDay(){
     const { data, error } = await sb.from("hh_shifts").update({submitted_at:new Date().toISOString()}).eq("id",S.shift.id).select().single();
     if(error) throw error;
     S.shift=data; toast("Submitted – thanks!");
+    for(const a of myAssignments()) if(a.status!=="done") sb.rpc("hh_assignment_status",{a_id:a.id,new_status:"done"}).then(()=>{a.status="done";});
   }catch(e){ toast(e.message||String(e)); }
   S.busy.submit=false; renderToday(); window.scrollTo(0,0);
 }
@@ -489,7 +494,8 @@ const KNOWN_CUSTOMERS=["Triple G Excavating","Fisher Transportation","Wilson Agr
 const LOAD_UNITS=["tons","cwt","bu","cu yds","loads"];
 const EXP_TYPES=[["fuel","⛽ Fuel"],["def","DEF"],["parts","🔧 Parts"],["repair","Repair labor"],["tires","Tires"],["tolls","Tolls / scale"],["other","Other"]];
 function uid(){ return Math.random().toString(36).slice(2,10); }
-function customerList(){ const set=new Set(KNOWN_CUSTOMERS); (INV?.rates||[]).forEach(r=>set.add(r.customer)); return [...set]; }
+async function loadCustomers(){ const [c,j]=await Promise.all([sb.from("hh_customers").select("*").order("name"),sb.from("hh_jobs").select("*").order("name")]); S.customers=c.data||[]; S.jobs=j.data||[]; }
+function customerList(){ const set=new Set(KNOWN_CUSTOMERS); (S.customers||[]).filter(c=>c.active).forEach(c=>set.add(c.name)); (INV?.rates||[]).forEach(r=>set.add(r.customer)); return [...set]; }
 function customerDatalist(){ return h("datalist",{id:"hh-customers"},customerList().map(c=>h("option",{value:c}))); }
 
 async function saveManual(shift, patch){
@@ -508,43 +514,104 @@ async function uploadsFor(shift){
 }
 function driverNameFor(shift){ return shift.user_id===S.user.id ? S.member.display_name : memberName(shift.user_id); }
 
+function jobsFor(customerName){ const c=(S.customers||[]).find(c=>c.name===customerName); return c?(S.jobs||[]).filter(j=>j.customer_id===c.id&&j.active):[]; }
+function myAssignments(){ return (S.assignments||[]).filter(a=>a.status!=="cancelled"); }
+function stickyJob(shift){
+  if(shift?.current_job?.customer) return shift.current_job;
+  const last=(shift?.manual_loads||[]).slice(-1)[0];
+  if(last) return {customer:last.customer,job:last.job,material:last.material,origin:last.origin,destination:last.destination,unit:last.unit};
+  const a=myAssignments()[0];
+  if(a) return {customer:a.customer,job:a.job,material:a.material,origin:a.origin,destination:a.destination,unit:a.unit};
+  return {};
+}
+function jobLabel(j){ return [j?.customer,j?.job].filter(Boolean).join(" – "); }
+// customer + job pickers from the office's list, with "Other" escape hatch
+function customerJobPicker(init, onChange){
+  const st={customer:init.customer||"",job:init.job||""};
+  const wrap=h("div");
+  const draw=()=>{
+    const names=(S.customers||[]).filter(c=>c.active).map(c=>c.name);
+    if(st.customer&&!names.includes(st.customer)) names.push(st.customer);
+    const cs=h("select",{onchange:e=>{
+        if(e.target.value==="__other"){ const v=prompt("Customer name"); if(v&&v.trim()) st.customer=v.trim(); }
+        else st.customer=e.target.value;
+        st.job=""; const js=jobsFor(st.customer); if(js.length===1) st.job=js[0].name;
+        onChange({...st,jobRow:js.find(j=>j.name===st.job)}); draw(); }},
+      h("option",{value:""},"Pick customer…"),names.map(n=>h("option",{value:n,selected:st.customer===n},n)),h("option",{value:"__other"},"Other (type it)…"));
+    const jobs=jobsFor(st.customer); const jn=jobs.map(j=>j.name); if(st.job&&!jn.includes(st.job)) jn.push(st.job);
+    const js=st.customer?h("select",{onchange:e=>{
+        if(e.target.value==="__other"){ const v=prompt("Job name"); if(v&&v.trim()) st.job=v.trim(); }
+        else st.job=e.target.value;
+        onChange({...st,jobRow:jobs.find(j=>j.name===st.job)}); draw(); }},
+      h("option",{value:""},jobs.length?"Pick job…":"Job (optional)…"),jn.map(n=>h("option",{value:n,selected:st.job===n},n)),h("option",{value:"__other"},"Other (type it)…")):null;
+    wrap.replaceChildren(...[h("label",{},"Customer"),cs].concat(js?[h("label",{},"Job"),js]:[]));
+  };
+  draw(); wrap.get=()=>({...st}); return wrap;
+}
 function loadForm(shift, existing, done){
+  const base=existing||stickyJob(shift);
   const L=existing||{};
   const f={
     ticket_number:h("input",{placeholder:"Ticket #",value:L.ticket_number||""}),
     time:h("input",{type:"time",value:L.time24||""}),
-    customer:h("input",{list:"hh-customers",placeholder:"Customer",value:L.customer||""}),
-    job:h("input",{placeholder:"Job (e.g. Lee Rice)",value:L.job||""}),
-    material:h("input",{placeholder:"Material (rock, sand, corn…)",value:L.material||""}),
-    origin:h("input",{placeholder:"Loaded at",value:L.origin||""}),
-    destination:h("input",{placeholder:"Dumped at",value:L.destination||""}),
+    material:h("input",{placeholder:"Material (rock, sand, corn…)",value:base.material||""}),
+    origin:h("input",{placeholder:"Loaded at",value:base.origin||""}),
+    destination:h("input",{placeholder:"Dumped at",value:base.destination||""}),
     quantity:h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Amount",value:L.quantity??""}),
-    unit:h("select",{},LOAD_UNITS.map(u=>h("option",{value:u,selected:(L.unit||"tons")===u},u))),
+    unit:h("select",{},LOAD_UNITS.map(u=>h("option",{value:u,selected:(base.unit||"tons")===u},u))),
     net_lbs:h("input",{type:"number",step:"any",inputmode:"numeric",placeholder:"Net lbs (optional)",value:L.net_lbs??""}),
   };
+  const picker=customerJobPicker(base, ({jobRow})=>{
+    if(!jobRow) return;
+    if(jobRow.material) f.material.value=jobRow.material;
+    if(jobRow.origin) f.origin.value=jobRow.origin;
+    if(jobRow.destination) f.destination.value=jobRow.destination;
+    if(jobRow.unit) f.unit.value=jobRow.unit;
+  });
   const save=async()=>{
-    if(!f.customer.value.trim()) return toast("Enter the customer");
+    const cj=picker.get();
+    if(!cj.customer) return toast("Pick the customer");
     const t=f.time.value;
     const row={ id:L.id||uid(), ticket_number:f.ticket_number.value.trim(), time24:t,
       time:t?new Date("2000-01-01T"+t).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):"",
-      customer:f.customer.value.trim(), job:f.job.value.trim(), material:f.material.value.trim(),
+      customer:cj.customer, job:cj.job, material:f.material.value.trim(),
       origin:f.origin.value.trim(), destination:f.destination.value.trim(),
       quantity:f.quantity.value===""?null:Number(f.quantity.value), unit:f.unit.value,
       net_lbs:f.net_lbs.value===""?null:Number(f.net_lbs.value) };
     if(row.quantity==null && row.net_lbs!=null){ row.quantity = row.unit==="cwt"?row.net_lbs/100 : row.unit==="tons"?Math.round(row.net_lbs/2000*1000)/1000 : row.quantity; }
     const list=[...(shift.manual_loads||[])]; const i=list.findIndex(x=>x.id===row.id);
     if(i>=0) list[i]=row; else list.push(row);
-    if(await saveManual(shift,{manual_loads:list})){ toast(i>=0?"Load updated":"Load added"); done(); }
+    const cur={customer:row.customer,job:row.job,material:row.material,origin:row.origin,destination:row.destination,unit:row.unit};
+    if(await saveManual(shift,{manual_loads:list,current_job:cur})){ toast(i>=0?"Load updated":"Load added"); done(); }
   };
   return h("div",{class:"card",style:"border-color:var(--green2)"},
-    h("h2",{},existing?"Edit load":"Add a load"), customerDatalist(),
+    h("h2",{},existing?"Edit load":"Add a load"),
     h("div",{class:"row"},f.ticket_number,f.time),
-    h("div",{style:"height:8px"}),f.customer,h("div",{style:"height:8px"}),f.job,h("div",{style:"height:8px"}),f.material,
+    picker,
+    h("label",{},"Material"),f.material,
     h("div",{class:"row",style:"margin-top:8px"},f.origin,f.destination),
     h("div",{class:"row",style:"margin-top:8px"},f.quantity,f.unit),
     h("div",{style:"height:8px"}),f.net_lbs,
     h("button",{class:"btn",onclick:save},existing?"Save load":"Add load"),
     h("button",{class:"btn alt",onclick:done},"Cancel"));
+}
+function currentJobBar(shift, rerender){
+  const cj=stickyJob(shift);
+  const box=h("div",{class:"jobbar"});
+  const show=()=>box.replaceChildren(
+    h("div",{},h("div",{class:"muted"},"Hauling for"),h("b",{},jobLabel(cj)||"No customer picked yet")),
+    h("button",{class:"btn alt small",onclick:edit},cj.customer?"Change":"Pick"));
+  const edit=()=>{
+    let sel={...cj};
+    const p=customerJobPicker(cj,v=>{ sel={...sel,customer:v.customer,job:v.job};
+      if(v.jobRow){ sel.material=v.jobRow.material||sel.material; sel.origin=v.jobRow.origin||sel.origin; sel.destination=v.jobRow.destination||sel.destination; sel.unit=v.jobRow.unit||sel.unit; } });
+    box.replaceChildren(h("div",{style:"flex:1"},p,
+      h("div",{style:"display:flex;gap:6px;margin-top:8px"},
+        h("button",{class:"btn small",onclick:async()=>{ const v=p.get(); if(!v.customer) return toast("Pick a customer");
+            await saveManual(shift,{current_job:{...sel,customer:v.customer,job:v.job}}); toast("Now hauling for "+jobLabel(v)); rerender(); }},"Use this"),
+        h("button",{class:"btn alt small",onclick:show},"Cancel"))));
+  };
+  show(); return box;
 }
 function expenseForm(shift, existing, done){
   const X=existing||{};
@@ -577,7 +644,8 @@ function manualCard(shift, rerender){
   return h("div",{},
     h("div",{class:"card"},
       h("h2",{},"Loads typed in ("+loads.length+")"),
-      h("p",{class:"muted"},"Ticket won't scan or no ticket? Type the load here."),
+      currentJobBar(shift, rerender),
+      h("p",{class:"muted"},"Ticket won't scan or no ticket? Type the load here. New loads start with the customer above."),
       loads.map(l=>h("div",{class:"item"},h("div",{class:"body"},
         h("div",{class:"t"},[l.ticket_number&&"#"+l.ticket_number,l.time,l.quantity!=null&&num(l.quantity,3)+" "+l.unit].filter(Boolean).join(" · ")||"Load"),
         h("div",{class:"muted"},[l.customer,l.job,l.material].filter(Boolean).join(" · ")),
@@ -647,6 +715,144 @@ async function buildFor(shift){
   if(!ups.length){ await saveLocalLog(shift); toast("Haul log ready"); return; }
   try{ const r=await callAI({action:"build_log",shift_id:shift.id}); Object.assign(shift,r.shift); toast("Haul log ready"); }
   catch(e){ await saveLocalLog(shift,"Built without AI ("+e.message+") – check photo loads were typed in."); toast("Built from what you typed (AI unavailable)"); }
+}
+
+/* ---------- work assignments ---------- */
+function assignmentCard(){
+  const list=myAssignments(); if(!list.length) return null;
+  return h("div",{class:"card",style:"border-color:var(--amber)"},
+    h("h2",{},"📌 Your work for "+(S.date===todayStr()?"today":fmtDate(S.date))),
+    list.map(a=>h("div",{class:"item"},h("div",{class:"body"},
+      h("div",{class:"t"},jobLabel(a)+(a.status==="done"?" ✔":"")),
+      h("div",{class:"muted"},[a.material,(a.origin||a.destination)?(a.origin||"?")+" → "+(a.destination||"?"):null].filter(Boolean).join(" · ")),
+      h("div",{class:"muted"},[a.truck&&"Truck "+a.truck,a.start_time&&"Start "+a.start_time,a.loads_planned&&a.loads_planned+" loads planned"].filter(Boolean).join(" · ")),
+      a.notes?h("div",{class:"flag",style:"background:var(--soft);color:var(--ink)"},a.notes):null,
+      S.shift?.submitted_at?null:h("button",{class:"btn alt small",style:"margin-top:6px",onclick:()=>useAssignment(a)},"Use this job for my loads")))));
+}
+async function useAssignment(a){
+  try{ await ensureShift(); }catch(e){ return toast(e.message); }
+  const patch={current_job:{customer:a.customer,job:a.job,material:a.material,origin:a.origin,destination:a.destination,unit:a.unit}};
+  if(a.truck) patch.truck=a.truck;
+  await saveManual(S.shift,patch);
+  toast("Now hauling for "+jobLabel(a)); renderToday();
+}
+async function loadMyAssignments(){
+  const { data } = await sb.from("hh_assignments").select("*").eq("user_id",S.user.id).eq("work_date",S.date).neq("status","cancelled").order("created_at");
+  S.assignments=data||[];
+  for(const a of S.assignments) if(a.status==="assigned") sb.rpc("hh_assignment_status",{a_id:a.id,new_status:"seen"}).then(()=>{a.status="seen";});
+}
+
+/* office: Assign tab */
+const AS={ date:null };
+async function loadAssign(){
+  AS.date ??= todayStr();
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  const [m,a]=await Promise.all([
+    sb.from("hh_members").select("*").eq("approved",true).order("display_name"),
+    sb.from("hh_assignments").select("*").eq("work_date",AS.date).order("created_at")]);
+  S.members=m.data||S.members||[]; AS.list=a.data||[];
+  await loadCustomers();
+  renderAssign();
+}
+function drivers(){ return (S.members||[]).filter(m=>m.role==="driver"&&m.approved); }
+function renderAssign(){
+  const byDriver={}; for(const a of AS.list) (byDriver[a.user_id]??=[]).push(a);
+  const statusPill=s=>h("span",{class:"pill"+(s==="assigned"?" amber":s==="cancelled"?" red":"")},s==="seen"?"seen by driver":s);
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("div",{class:"row",style:"align-items:center"},
+        h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{AS.date=addDays(AS.date,-1);loadAssign();}},"◀"),
+        h("div",{class:"center"},h("b",{},fmtDate(AS.date)),h("div",{class:"muted"},AS.date===todayStr()?"Today":AS.date===addDays(todayStr(),1)?"Tomorrow":"")),
+        h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{AS.date=addDays(AS.date,1);loadAssign();}},"▶")),
+      h("button",{class:"btn",onclick:()=>assignForm()},"＋ Assign work"),
+      h("button",{class:"btn alt",onclick:renderCustomers},"Customers & jobs")),
+    drivers().map(d=>h("div",{class:"card"},
+      h("h2",{},d.display_name+(d.default_truck?" · "+d.default_truck:"")),
+      (byDriver[d.user_id]||[]).length?(byDriver[d.user_id]).map(a=>h("div",{class:"item"},h("div",{class:"body"},
+        h("div",{class:"t"},jobLabel(a)+" ",statusPill(a.status)),
+        h("div",{class:"muted"},[a.material,(a.origin||a.destination)?(a.origin||"?")+" → "+(a.destination||"?"):null,a.truck&&"Truck "+a.truck,a.start_time&&"Start "+a.start_time,a.loads_planned&&a.loads_planned+" loads"].filter(Boolean).join(" · ")),
+        a.notes?h("div",{class:"muted"},"Note: "+a.notes):null,
+        h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"},
+          h("button",{class:"btn alt small",onclick:()=>assignForm(a)},"Edit"),
+          h("button",{class:"btn alt small",onclick:async()=>{ const {id,created_at,updated_at,seen_at,status,...copy}=a; const {error}=await sb.from("hh_assignments").insert({...copy,work_date:addDays(a.work_date,1)}); if(error) return toast(error.message); toast("Copied to "+fmtDate(addDays(a.work_date,1))); }},"Copy to next day"),
+          a.status!=="cancelled"?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Cancel this assignment?")) return; await sb.from("hh_assignments").update({status:"cancelled",updated_at:new Date().toISOString()}).eq("id",a.id); loadAssign(); }},"Cancel"):
+            h("button",{class:"btn alt small",onclick:async()=>{ await sb.from("hh_assignments").delete().eq("id",a.id); loadAssign(); }},"Delete")))))
+      :h("p",{class:"muted"},"Nothing assigned."),
+      h("button",{class:"btn alt small",style:"margin-top:8px",onclick:()=>assignForm({user_id:d.user_id,truck:d.default_truck})},"＋ Assign "+d.display_name.split(" ")[0]))),
+    drivers().length?null:h("div",{class:"card muted"},"Add drivers in Drivers & days first."));
+}
+function to24(t){ const m=/(\d+):(\d+)\s*(AM|PM)/i.exec(t||""); if(!m) return ""; let H=Number(m[1])%12; if(/pm/i.test(m[3])) H+=12; return String(H).padStart(2,"0")+":"+m[2]; }
+function assignForm(a={}){
+  const isEdit=!!a.id;
+  const drv=h("select",{},h("option",{value:""},"Driver…"),drivers().map(d=>h("option",{value:d.user_id,selected:a.user_id===d.user_id},d.display_name)));
+  const truck=h("select",{},h("option",{value:""},"Truck…"),S.trucks.map(t=>h("option",{value:t.id,selected:a.truck===t.id},t.label||t.id)));
+  drv.onchange=()=>{ const d=drivers().find(d=>d.user_id===drv.value); if(d?.default_truck&&!truck.value) truck.value=d.default_truck; };
+  const date=h("input",{type:"date",value:a.work_date||AS.date});
+  const material=h("input",{placeholder:"Material",value:a.material||""});
+  const origin=h("input",{placeholder:"Load at",value:a.origin||""});
+  const dest=h("input",{placeholder:"Dump at",value:a.destination||""});
+  const unit=h("select",{},LOAD_UNITS.map(u=>h("option",{value:u,selected:(a.unit||"tons")===u},u)));
+  const loads=h("input",{type:"number",inputmode:"numeric",placeholder:"Loads planned",value:a.loads_planned??""});
+  const start=h("input",{type:"time",value:to24(a.start_time)});
+  const notes=h("textarea",{placeholder:"Instructions for the driver (gate code, who to call, where to wait…)",value:a.notes||""});
+  const picker=customerJobPicker(a,({jobRow})=>{ if(!jobRow) return; if(jobRow.material) material.value=jobRow.material; if(jobRow.origin) origin.value=jobRow.origin; if(jobRow.destination) dest.value=jobRow.destination; if(jobRow.unit) unit.value=jobRow.unit; });
+  const save=async()=>{
+    const cj=picker.get();
+    if(!drv.value) return toast("Pick a driver"); if(!cj.customer) return toast("Pick a customer");
+    const t=start.value;
+    const row={ work_date:date.value||AS.date, user_id:drv.value, truck:truck.value||null, customer:cj.customer, job:cj.job||null,
+      material:material.value.trim()||null, origin:origin.value.trim()||null, destination:dest.value.trim()||null, unit:unit.value,
+      loads_planned:loads.value===""?null:Number(loads.value),
+      start_time:t?new Date("2000-01-01T"+t).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):(isEdit?a.start_time:null),
+      notes:notes.value.trim()||null, updated_at:new Date().toISOString() };
+    const res=isEdit?await sb.from("hh_assignments").update(row).eq("id",a.id):await sb.from("hh_assignments").insert(row);
+    if(res.error) return toast(res.error.message);
+    toast(isEdit?"Assignment updated":"Assigned"); AS.date=row.work_date; loadAssign();
+  };
+  $app().replaceChildren(h("div",{class:"card"},
+    h("h2",{},isEdit?"Edit assignment":"Assign work"),
+    h("label",{},"Date"),date,
+    h("div",{class:"row"},h("div",{},h("label",{},"Driver"),drv),h("div",{},h("label",{},"Truck"),truck)),
+    picker,
+    h("label",{},"Material"),material,
+    h("div",{class:"row",style:"margin-top:8px"},origin,dest),
+    h("div",{class:"row",style:"margin-top:8px"},loads,unit),
+    h("label",{},"Start time"),start,
+    h("label",{},"Notes"),notes,
+    h("button",{class:"btn",onclick:save},isEdit?"Save":"Assign"),
+    h("button",{class:"btn alt",onclick:loadAssign},"Cancel")));
+  window.scrollTo(0,0);
+}
+
+/* office: customers & jobs list */
+function renderCustomers(){
+  const jobRow=(c,j={})=>{
+    const n=h("input",{placeholder:"Job name",value:j.name||""}), m=h("input",{placeholder:"Material",value:j.material||""});
+    const o=h("input",{placeholder:"Load at",value:j.origin||""}), d=h("input",{placeholder:"Dump at",value:j.destination||""});
+    const u=h("select",{},LOAD_UNITS.map(x=>h("option",{value:x,selected:(j.unit||"tons")===x},x)));
+    return h("div",{class:"item"},h("div",{class:"body"},n,h("div",{class:"row",style:"margin-top:6px"},m,u),h("div",{class:"row",style:"margin-top:6px"},o,d),
+      h("div",{style:"display:flex;gap:6px;margin-top:6px"},
+        h("button",{class:"btn small",onclick:async()=>{ if(!n.value.trim()) return toast("Job name required");
+          const row={customer_id:c.id,name:n.value.trim(),material:m.value.trim()||null,origin:o.value.trim()||null,destination:d.value.trim()||null,unit:u.value,active:true};
+          const r=j.id?await sb.from("hh_jobs").update(row).eq("id",j.id):await sb.from("hh_jobs").insert(row);
+          if(r.error) return toast(r.error.message); await loadCustomers(); toast("Saved"); renderCustomers(); }},j.id?"Save":"Add job"),
+        j.id?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Remove job "+j.name+"?")) return; await sb.from("hh_jobs").update({active:false}).eq("id",j.id); await loadCustomers(); renderCustomers(); }},"Remove"):null)));
+  };
+  const newCust=h("input",{placeholder:"New customer name"});
+  $app().replaceChildren(
+    h("div",{class:"card"},h("h2",{},"Customers & jobs"),h("p",{class:"muted"},"Drivers pick from this list. Each job can fill in material, load/dump spots and unit automatically."),
+      h("button",{class:"btn alt",onclick:loadAssign},"← Back to Assign")),
+    (S.customers||[]).filter(c=>c.active).map(c=>h("details",{class:"card"},
+      h("summary",{style:"font-weight:700;cursor:pointer"},c.name+" ("+jobsFor(c.name).length+" jobs)"),
+      jobsFor(c.name).map(j=>jobRow(c,j)),
+      h("h3",{},"Add a job"),jobRow(c),
+      h("button",{class:"btn alt small",style:"margin-top:8px",onclick:async()=>{ if(!confirm("Remove customer "+c.name+" from the list?")) return; await sb.from("hh_customers").update({active:false}).eq("id",c.id); await loadCustomers(); renderCustomers(); }},"Remove customer"))),
+    h("div",{class:"card"},h("h2",{},"Add a customer"),newCust,
+      h("button",{class:"btn",onclick:async()=>{ const v=newCust.value.trim(); if(!v) return;
+        const ex=(S.customers||[]).find(c=>c.name.toLowerCase()===v.toLowerCase());
+        const r=ex?await sb.from("hh_customers").update({active:true}).eq("id",ex.id):await sb.from("hh_customers").insert({name:v});
+        if(r.error) return toast(r.error.message); await loadCustomers(); toast(v+" added"); renderCustomers(); }},"Add customer")));
+  window.scrollTo(0,0);
 }
 
 /* ---------- history ---------- */
@@ -906,7 +1112,7 @@ function totals(B){
 }
 function renderBuilder(){
   const B=INV.B; INV.view="builder";
-  const customers=[...new Set(INV.rates.map(r=>r.customer))];
+  const customers=[...new Set([...(S.customers||[]).filter(c=>c.active).map(c=>c.name),...INV.rates.map(r=>r.customer)])];
   const custSel=h("select",{onchange:e=>{ B.customer=e.target.value; B.job=""; B.rateId=null; B.candidates=null;
       const only=INV.rates.filter(r=>r.customer===B.customer); if(only.length===1){ B.rateId=only[0].id; B.job=only[0].job||""; B.surchargePct=Number(only[0].fuel_surcharge_pct)||0; } renderBuilder(); }},
     h("option",{value:""},"Customer…"),customers.map(c=>h("option",{value:c,selected:B.customer===c},c)),
