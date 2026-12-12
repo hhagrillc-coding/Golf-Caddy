@@ -354,11 +354,13 @@ function renderToday(){
       h("p",{class:"muted"},"Take a clear, flat photo. The app reads each one automatically."),
       h("h3",{},"Today's photos ("+S.uploads.length+")"), list
     ),
+    S.shift? manualCard(S.shift, renderToday) : h("div",{class:"card"},h("h2",{},"Type in a load"),h("p",{class:"muted"},"Ticket won't scan? Add it by hand."),
+      h("button",{class:"btn alt",onclick:async()=>{ try{ await ensureShift(); renderToday(); }catch(e){ toast(e.message); } }},"＋ Add a load")),
     h("div",{class:"card"},
       h("h2",{},"Haul log"),
-      h("button",{class:"btn",id:"buildBtn",disabled:!S.shift||S.busy.log,onclick:buildLog},
+      h("button",{class:"btn",id:"buildBtn",disabled:S.busy.log,onclick:buildLog},
         S.busy.log?[h("span",{class:"spin"})," Building…"]:(sh.haul_log?"↻ Rebuild haul log":"✨ Build haul log")),
-      sh.haul_log? renderLog(sh.haul_log, sh) : h("p",{class:"muted"},"When you're done for the day, tap Build. The AI turns your times, tickets and receipts into the day's haul log for the office.")
+      sh.haul_log? renderLog(sh.haul_log, sh) : h("p",{class:"muted"},"When you're done for the day, tap Build. It turns your times, tickets, typed-in loads and receipts into the day's haul log for the office.")
     )
   );
 }
@@ -413,10 +415,9 @@ async function reread(u){ replaceUpload({...u,status:"new"}); try{ const r=await
 async function addNote(u){ const n=prompt("Note for this photo (e.g. 'load 3, Y Camp', 'DEF only')",u.note||""); if(n==null) return; const {data}=await sb.from("hh_uploads").update({note:n}).eq("id",u.id).select().single(); if(data) replaceUpload(data); }
 async function delUpload(u){ if(!confirm("Delete this photo?")) return; await sb.storage.from("hh-agri").remove([u.storage_path]); await sb.from("hh_uploads").delete().eq("id",u.id); S.uploads=S.uploads.filter(x=>x.id!==u.id); renderToday(); }
 async function buildLog(){
-  if(S.uploads.some(u=>u.status==="new")) return toast("Still reading photos – try again in a few seconds");
+  if(!S.shift){ try{ await ensureShift(); }catch(e){ return toast(e.message); } }
   S.busy.log=true; renderToday();
-  try{ const r=await callAI({action:"build_log",shift_id:S.shift.id}); S.shift=r.shift; toast("Haul log ready"); }
-  catch(e){ toast(e.message); }
+  try{ await buildFor(S.shift); }catch(e){ toast(e.message); }
   S.busy.log=false; renderToday();
 }
 
@@ -445,6 +446,171 @@ function renderLog(L, sh){
     L.summary?h("p",{},L.summary):null,
     sh.log_built_at?h("div",{class:"muted"},"Built "+new Date(sh.log_built_at).toLocaleString("en-US",{timeZone:"America/Chicago",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})):null
   );
+}
+
+/* ---------- manual entry + log builder (works without photos or AI) ---------- */
+const KNOWN_CUSTOMERS=["Triple G Excavating","Fisher Transportation","Wilson Agri","GW Solutions"];
+const LOAD_UNITS=["tons","cwt","bu","cu yds","loads"];
+const EXP_TYPES=[["fuel","⛽ Fuel"],["def","DEF"],["parts","🔧 Parts"],["repair","Repair labor"],["tires","Tires"],["tolls","Tolls / scale"],["other","Other"]];
+function uid(){ return Math.random().toString(36).slice(2,10); }
+function customerList(){ const set=new Set(KNOWN_CUSTOMERS); (INV?.rates||[]).forEach(r=>set.add(r.customer)); return [...set]; }
+function customerDatalist(){ return h("datalist",{id:"hh-customers"},customerList().map(c=>h("option",{value:c}))); }
+
+async function saveManual(shift, patch){
+  patch.updated_at=new Date().toISOString();
+  const { data, error } = await sb.from("hh_shifts").update(patch).eq("id",shift.id).select().single();
+  if(error){ toast(error.message); return null; }
+  Object.assign(shift,data);
+  // keep a hand-built log current automatically
+  if(!shift.haul_log || shift.haul_log.source==="manual"){ await saveLocalLog(shift); }
+  return shift;
+}
+async function uploadsFor(shift){
+  if(S.shift&&S.shift.id===shift.id) return S.uploads;
+  if(S.office) return S.office.uploads.filter(u=>u.shift_id===shift.id);
+  const {data}=await sb.from("hh_uploads").select("*").eq("shift_id",shift.id); return data||[];
+}
+function driverNameFor(shift){ return shift.user_id===S.user.id ? S.member.display_name : memberName(shift.user_id); }
+
+function loadForm(shift, existing, done){
+  const L=existing||{};
+  const f={
+    ticket_number:h("input",{placeholder:"Ticket #",value:L.ticket_number||""}),
+    time:h("input",{type:"time",value:L.time24||""}),
+    customer:h("input",{list:"hh-customers",placeholder:"Customer",value:L.customer||""}),
+    job:h("input",{placeholder:"Job (e.g. Lee Rice)",value:L.job||""}),
+    material:h("input",{placeholder:"Material (rock, sand, corn…)",value:L.material||""}),
+    origin:h("input",{placeholder:"Loaded at",value:L.origin||""}),
+    destination:h("input",{placeholder:"Dumped at",value:L.destination||""}),
+    quantity:h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Amount",value:L.quantity??""}),
+    unit:h("select",{},LOAD_UNITS.map(u=>h("option",{value:u,selected:(L.unit||"tons")===u},u))),
+    net_lbs:h("input",{type:"number",step:"any",inputmode:"numeric",placeholder:"Net lbs (optional)",value:L.net_lbs??""}),
+  };
+  const save=async()=>{
+    if(!f.customer.value.trim()) return toast("Enter the customer");
+    const t=f.time.value;
+    const row={ id:L.id||uid(), ticket_number:f.ticket_number.value.trim(), time24:t,
+      time:t?new Date("2000-01-01T"+t).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):"",
+      customer:f.customer.value.trim(), job:f.job.value.trim(), material:f.material.value.trim(),
+      origin:f.origin.value.trim(), destination:f.destination.value.trim(),
+      quantity:f.quantity.value===""?null:Number(f.quantity.value), unit:f.unit.value,
+      net_lbs:f.net_lbs.value===""?null:Number(f.net_lbs.value) };
+    if(row.quantity==null && row.net_lbs!=null){ row.quantity = row.unit==="cwt"?row.net_lbs/100 : row.unit==="tons"?Math.round(row.net_lbs/2000*1000)/1000 : row.quantity; }
+    const list=[...(shift.manual_loads||[])]; const i=list.findIndex(x=>x.id===row.id);
+    if(i>=0) list[i]=row; else list.push(row);
+    if(await saveManual(shift,{manual_loads:list})){ toast(i>=0?"Load updated":"Load added"); done(); }
+  };
+  return h("div",{class:"card",style:"border-color:var(--green2)"},
+    h("h2",{},existing?"Edit load":"Add a load"), customerDatalist(),
+    h("div",{class:"row"},f.ticket_number,f.time),
+    h("div",{style:"height:8px"}),f.customer,h("div",{style:"height:8px"}),f.job,h("div",{style:"height:8px"}),f.material,
+    h("div",{class:"row",style:"margin-top:8px"},f.origin,f.destination),
+    h("div",{class:"row",style:"margin-top:8px"},f.quantity,f.unit),
+    h("div",{style:"height:8px"}),f.net_lbs,
+    h("button",{class:"btn",onclick:save},existing?"Save load":"Add load"),
+    h("button",{class:"btn alt",onclick:done},"Cancel"));
+}
+function expenseForm(shift, existing, done){
+  const X=existing||{};
+  const f={ type:h("select",{},EXP_TYPES.map(([v,l])=>h("option",{value:v,selected:(X.type||"fuel")===v},l))),
+    vendor:h("input",{placeholder:"Where (Love's, Co-op…)",value:X.vendor||""}),
+    gallons:h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Gallons",value:X.gallons??""}),
+    amount:h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Total $",value:X.amount??""}),
+    note:h("input",{placeholder:"Note (what it was for)",value:X.note||""}) };
+  const save=async()=>{
+    if(f.amount.value==="") return toast("Enter the total");
+    const row={ id:X.id||uid(), type:f.type.value, vendor:f.vendor.value.trim(), gallons:f.gallons.value===""?null:Number(f.gallons.value), amount:Number(f.amount.value), note:f.note.value.trim() };
+    const list=[...(shift.manual_expenses||[])]; const i=list.findIndex(x=>x.id===row.id);
+    if(i>=0) list[i]=row; else list.push(row);
+    if(await saveManual(shift,{manual_expenses:list})){ toast("Saved"); done(); }
+  };
+  return h("div",{class:"card",style:"border-color:var(--green2)"},
+    h("h2",{},existing?"Edit expense":"Add fuel / expense"),
+    f.type,h("div",{style:"height:8px"}),f.vendor,
+    h("div",{class:"row",style:"margin-top:8px"},f.gallons,f.amount),
+    h("div",{style:"height:8px"}),f.note,
+    h("button",{class:"btn",onclick:save},"Save"),
+    h("button",{class:"btn alt",onclick:done},"Cancel"));
+}
+function manualCard(shift, rerender){
+  const loads=shift.manual_loads||[], exps=shift.manual_expenses||[];
+  const changedSinceAI = shift.haul_log?.source==="ai" && shift.log_built_at && shift.updated_at && new Date(shift.updated_at)>new Date(shift.log_built_at);
+  const host=h("div");
+  const open=(node)=>{ host.replaceChildren(node); node.scrollIntoView({behavior:"smooth",block:"start"}); };
+  const close=()=>rerender();
+  return h("div",{},
+    h("div",{class:"card"},
+      h("h2",{},"Loads typed in ("+loads.length+")"),
+      h("p",{class:"muted"},"Ticket won't scan or no ticket? Type the load here."),
+      loads.map(l=>h("div",{class:"item"},h("div",{class:"body"},
+        h("div",{class:"t"},[l.ticket_number&&"#"+l.ticket_number,l.time,l.quantity!=null&&num(l.quantity,3)+" "+l.unit].filter(Boolean).join(" · ")||"Load"),
+        h("div",{class:"muted"},[l.customer,l.job,l.material].filter(Boolean).join(" · ")),
+        (l.origin||l.destination)?h("div",{class:"muted"},(l.origin||"?")+" → "+(l.destination||"?")):null,
+        h("div",{style:"margin-top:6px;display:flex;gap:6px"},
+          h("button",{class:"btn alt small",onclick:()=>open(loadForm(shift,l,close))},"Edit"),
+          h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this load?")) return; await saveManual(shift,{manual_loads:loads.filter(x=>x.id!==l.id)}); rerender(); }},"Delete"))))),
+      h("button",{class:"btn alt",onclick:()=>open(loadForm(shift,null,close))},"＋ Add a load"),
+      h("h3",{},"Fuel & expenses typed in ("+exps.length+")"),
+      exps.map(x=>h("div",{class:"item"},h("div",{class:"body"},
+        h("div",{class:"t"},(EXP_TYPES.find(t=>t[0]===x.type)||["","Expense"])[1]+" · "+money(x.amount)),
+        h("div",{class:"muted"},[x.vendor,x.gallons!=null&&num(x.gallons)+" gal",x.note].filter(Boolean).join(" · ")),
+        h("div",{style:"margin-top:6px;display:flex;gap:6px"},
+          h("button",{class:"btn alt small",onclick:()=>open(expenseForm(shift,x,close))},"Edit"),
+          h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this expense?")) return; await saveManual(shift,{manual_expenses:exps.filter(e=>e.id!==x.id)}); rerender(); }},"Delete"))))),
+      h("button",{class:"btn alt",onclick:()=>open(expenseForm(shift,null,close))},"＋ Add fuel / expense"),
+      changedSinceAI?h("div",{class:"flag"},"⚠ You changed things after the log was built. Tap Rebuild haul log."):null),
+    host);
+}
+
+function localLog(shift, uploads, driver){
+  const hrs = shift.start_time&&shift.end_time ? Math.round((new Date(shift.end_time)-new Date(shift.start_time))/36e5*10)/10 : null;
+  const miles = shift.start_odometer!=null&&shift.end_odometer!=null ? Number(shift.end_odometer)-Number(shift.start_odometer) : null;
+  const loads=[], flags=[];
+  for(const l of shift.manual_loads||[]) loads.push({ticket_number:l.ticket_number,time:l.time,customer:l.customer,job:l.job,material:l.material,origin:l.origin,destination:l.destination,quantity:l.quantity,unit:l.unit,net_lbs:l.net_lbs,source:"typed"});
+  const typedTickets=new Set(loads.map(l=>String(l.ticket_number||"").trim()).filter(Boolean));
+  for(const u of uploads.filter(u=>u.kind==="ticket")){
+    if(u.status!=="read"){ flags.push("A ticket photo couldn't be read"+(u.note?" ("+u.note+")":"")+" – type that load in if it's not listed."); continue; }
+    const e=u.extracted||{}; const tn=String(e.ticket_number||"").trim();
+    if(tn&&typedTickets.has(tn)) continue;
+    const q = e.net_tons!=null?[e.net_tons,"tons"]: e.cu_yds!=null?[e.cu_yds,"cu yds"]: e.bushels!=null?[e.bushels,"bu"]: e.net_cwt!=null?[e.net_cwt,"cwt"]:[null,"loads"];
+    loads.push({ticket_number:tn,time:e.time_out||e.time_in||"",customer:e.customer,job:e.job,material:e.material,origin:e.origin,destination:e.destination,quantity:q[0],unit:q[1],net_lbs:(e.weight_unit||"").includes("lb")?e.net:null,source:"photo"});
+  }
+  loads.forEach((l,i)=>l.n=i+1);
+  const sumUnit=u=>{ const v=loads.filter(l=>l.unit===u&&l.quantity!=null); return v.length?Math.round(v.reduce((a,l)=>a+Number(l.quantity),0)*1000)/1000:null; };
+  const byC={}; for(const l of loads){ const k=(l.customer||"?")+"|"+(l.job||"")+"|"+l.unit; byC[k]??={customer:l.customer||"?",job:l.job||"",loads:0,quantity:0,unit:l.unit}; byC[k].loads++; byC[k].quantity+=Number(l.quantity)||0; }
+  const fuel=[], expenses=[];
+  for(const x of shift.manual_expenses||[]){ if(x.type==="fuel"||x.type==="def") fuel.push({vendor:x.vendor,gallons:x.gallons,total:x.amount,fuel_type:x.type==="def"?"DEF":"diesel"}); else expenses.push({vendor:x.vendor,category:(EXP_TYPES.find(t=>t[0]===x.type)||["","other"])[1].replace(/^\W+\s*/,""),total:x.amount,description:x.note}); }
+  for(const u of uploads){
+    if(u.kind==="ticket") continue;
+    if(u.status!=="read"){ flags.push("A "+(KINDS[u.kind]?.[1]||"receipt").toLowerCase()+" photo couldn't be read – type it in if it's not listed."); continue; }
+    if(u.kind==="fuel") fuel.push({vendor:u.vendor,gallons:u.gallons,total:u.amount,fuel_type:u.extracted?.fuel_type||""});
+    else expenses.push({vendor:u.vendor,category:u.extracted?.category||u.kind,total:u.amount,description:u.note||""});
+  }
+  if(!shift.end_time) flags.push("End time missing");
+  if(!loads.length) flags.push("No loads entered");
+  const fmtT=t=>t?new Date(t).toLocaleTimeString("en-US",{timeZone:"America/Chicago",hour:"numeric",minute:"2-digit"}):null;
+  const sumOf=a=>{ const v=a.filter(x=>x.total!=null); return v.length?Math.round(v.reduce((s,x)=>s+Number(x.total),0)*100)/100:null; };
+  return { source:"manual", date:shift.work_date, driver, truck:shift.truck, start:fmtT(shift.start_time), end:fmtT(shift.end_time),
+    hours_on_duty:hrs, odometer_start:shift.start_odometer, odometer_end:shift.end_odometer, miles,
+    loads, totals:{loads:loads.length,tons:sumUnit("tons"),cwt:sumUnit("cwt"),cu_yds:sumUnit("cu yds"),by_customer:Object.values(byC)},
+    fuel, expenses, fuel_total:sumOf(fuel), expense_total:sumOf(expenses), flags,
+    summary: loads.length?`${loads.length} load${loads.length>1?"s":""}`+(hrs!=null?` over ${hrs} hours`:"")+(miles!=null?`, ${num(miles,0)} miles`:"")+".":"" };
+}
+async function saveLocalLog(shift, extraFlag){
+  const ups=await uploadsFor(shift);
+  const log=localLog(shift, ups, driverNameFor(shift));
+  if(extraFlag) log.flags.unshift(extraFlag);
+  const { data, error } = await sb.from("hh_shifts").update({haul_log:log,log_built_at:new Date().toISOString()}).eq("id",shift.id).select().single();
+  if(error){ toast(error.message); return; }
+  Object.assign(shift,data);
+}
+// Build: use AI when there are photos to read; otherwise (or if AI fails) build it right here.
+async function buildFor(shift){
+  const ups=await uploadsFor(shift);
+  if(ups.some(u=>u.status==="new")) { toast("Still reading photos – try again in a few seconds"); return; }
+  if(!ups.length){ await saveLocalLog(shift); toast("Haul log ready"); return; }
+  try{ const r=await callAI({action:"build_log",shift_id:shift.id}); Object.assign(shift,r.shift); toast("Haul log ready"); }
+  catch(e){ await saveLocalLog(shift,"Built without AI ("+e.message+") – check photo loads were typed in."); toast("Built from what you typed (AI unavailable)"); }
 }
 
 /* ---------- history ---------- */
@@ -546,6 +712,17 @@ function addDriverForm(){
   return h("div",{style:"border-top:1px solid var(--line);margin-top:8px;padding-top:6px"},
     h("h3",{},"Add a driver"),name,h("div",{class:"row",style:"margin-top:8px"},phone,pin),h("div",{style:"margin-top:8px"},truck),btn);
 }
+function officeEditDay(s){
+  const back=()=>renderOffice();
+  const draw=()=>{ $app().replaceChildren(
+    h("div",{class:"card"},h("b",{},memberName(s.user_id)+" · "+fmtDate(s.work_date)+(s.truck?" · "+s.truck:"")),
+      h("button",{class:"btn alt",onclick:back},"← Back to office")),
+    manualCard(s, draw),
+    h("div",{class:"card"},h("h2",{},"Haul log"),
+      h("button",{class:"btn",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; await buildFor(s); draw(); }},s.haul_log?"↻ Rebuild haul log":"Build haul log"),
+      s.haul_log?renderLog(s.haul_log,s):null)); };
+  draw(); window.scrollTo(0,0);
+}
 function officeDay(s){
   const ups=S.office.uploads.filter(u=>u.shift_id===s.id);
   const L=s.haul_log;
@@ -558,7 +735,8 @@ function officeDay(s){
           h("div",{class:"muted"},`Start ${fmtTime(s.start_time)} · End ${fmtTime(s.end_time)}`+(s.start_odometer!=null?` · Odo ${num(s.start_odometer,0)}–${num(s.end_odometer,0)}`:"")),
           s.notes?h("p",{},"Notes: "+s.notes):null,
           L?renderLog(L,s):h("p",{class:"muted"},"No haul log built yet."),
-          h("button",{class:"btn alt",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; try{ const r=await callAI({action:"build_log",shift_id:s.id}); Object.assign(s,r.shift); renderOffice(); toast("Rebuilt"); }catch(err){ toast(err.message); e.target.disabled=false; e.target.textContent="Build / rebuild haul log"; } }},"Build / rebuild haul log"),
+          h("button",{class:"btn alt",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; try{ await buildFor(s); renderOffice(); }catch(err){ toast(err.message); e.target.disabled=false; e.target.textContent="Build / rebuild haul log"; } }},"Build / rebuild haul log"),
+          h("button",{class:"btn alt",onclick:()=>officeEditDay(s)},"✎ Add / edit loads & expenses"),
           h("h3",{},"Photos ("+ups.length+")"), ups.map(u=>uploadItem(u)));
       }
     }},
