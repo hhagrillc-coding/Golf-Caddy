@@ -99,7 +99,7 @@ td.n,th.n{text-align:right}
 </head>
 <body>
 <header>
-  <div class="brand">H&amp;H Agri</div>
+  <div class="brand" id="brand">H&amp;H Driver</div>
   <div class="who" id="who"></div>
 </header>
 <main id="app"><div class="card center muted"><span class="spin"></span> Loading…</div></main>
@@ -111,7 +111,9 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hh-agri-driver" } });
 
 const KINDS = { ticket: ["🧾","Ticket"], fuel: ["⛽","Fuel"], parts: ["🔧","Parts / repair"], other: ["📎","Other"] };
-const S = { user:null, member:null, trucks:[], tab:"today", date:todayStr(), shift:null, uploads:[], thumbs:{}, adminDate:todayStr(), busy:{} };
+const MODE = (window.HH_MODE==="office")?"office":"driver";
+const HOME = MODE==="office"?"office":"today";
+const S = { user:null, member:null, trucks:[], tab:HOME, date:todayStr(), shift:null, uploads:[], thumbs:{}, adminDate:todayStr(), busy:{} };
 
 /* ---------- helpers ---------- */
 function todayStr(){ return new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"}); }
@@ -182,6 +184,7 @@ async function loadMember(){
   }
   S.member=data;
   if(!S.member) return renderNotListed();
+  if(MODE==="office" && S.member.role!=="admin") return renderNotListed("This app is for the office only. Drivers use the H&H Driver app.");
   if(!S.member.approved) return renderPending();
   const t = await sb.from("hh_trucks").select("*").eq("active",true).order("id");
   S.trucks=t.data||[];
@@ -192,7 +195,7 @@ async function loadMember(){
 function setHeader(){
   const w=document.getElementById("who"); w.replaceChildren();
   if(S.user){
-    w.append(S.member?.display_name || S.user.email || fmtPhone(S.user.phone), h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab="today"; }},"Sign out"));
+    w.append(S.member?.display_name || S.user.email || fmtPhone(S.user.phone), h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab=HOME; }},"Sign out"));
   }
 }
 function toE164(v){
@@ -205,7 +208,8 @@ function fmtPhone(p){
   const d=String(p||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
   return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:(p||"");
 }
-function renderAuth(mode="phone"){
+function renderAuth(mode){
+  mode = MODE==="office"?"office":"phone";
   document.getElementById("nav").classList.add("hide"); setHeader();
   const msg=h("div");
   const fail=err=>{ msg.replaceChildren(h("div",{class:"err"},err?.message||String(err))); };
@@ -220,7 +224,7 @@ function renderAuth(mode="phone"){
           btn.disabled=false; if(error) fail(error); }},
         h("label",{},"Email"),email,h("label",{},"Password"),pw,btn,msg),
       h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.href.split("#")[0]}); toast("Password reset email sent"); }},"Forgot password"),
-      h("button",{class:"btn alt",onclick:()=>renderAuth("phone")},"← Driver login")));
+      h("p",{class:"muted center"},"H&H Agri office. Drivers use the H&H Driver app.")));
     return;
   }
   // driver: phone + text code
@@ -260,13 +264,12 @@ function renderAuth(mode="phone"){
       h("h2",{},"Driver login"),
       h("form",{onsubmit:send},h("label",{},"Cell phone"),phone,sendBtn),
       step2, msg),
-    h("button",{class:"btn alt",onclick:()=>renderAuth("office")},"Office login"),
     h("p",{class:"muted center"},"Add to your home screen to use it like an app."));
 }
-function renderNotListed(){
+function renderNotListed(msgText){
   setHeader(); document.getElementById("nav").classList.add("hide");
   $app().replaceChildren(h("div",{class:"card center"},h("h2",{},"Not set up yet"),
-    h("p",{class:"muted"},"This login isn't on the H&H Agri driver list. Ask the office to add your cell number."),
+    h("p",{class:"muted"},msgText||"This login isn't on the H&H Agri driver list. Ask the office to add your cell number."),
     h("button",{class:"btn alt",onclick:async()=>{ await sb.auth.signOut(); }},"Back")));
 }
 function renderPending(){
@@ -279,12 +282,14 @@ function renderPending(){
 function renderShell(){
   setHeader();
   const nav=document.getElementById("nav"); nav.classList.remove("hide");
-  const tabs=[["today","📋","Today"],["history","🗓️","My days"]];
-  if(S.member.role==="admin"){ tabs.push(["office","🏢","Office"]); tabs.push(["invoices","💵","Invoices"]); }
+  const tabs = MODE==="office"
+    ? [["office","🏢","Drivers & days"],["invoices","💵","Invoices"]]
+    : [["today","📋","Today"],["history","🗓️","My days"]];
   nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>go(k)},h("span",{},i),l)));
 }
 function go(tab){
-  if((tab==="office"||tab==="invoices") && S.member?.role!=="admin") tab="today";
+  const ok = MODE==="office" ? ["office","invoices"] : ["today","history"];
+  if(!ok.includes(tab) || (MODE==="office" && S.member?.role!=="admin")) tab=HOME;
   S.tab=tab; renderShell();
   if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else loadOffice();
   window.scrollTo(0,0);
@@ -875,6 +880,7 @@ function showInstall(){
 const _replace=Element.prototype.replaceChildren;
 document.getElementById("app").replaceChildren=function(...a){ _replace.apply(this,a.flat().filter(x=>x!=null&&x!==false)); setTimeout(showInstall,0); };
 
+if(MODE==="office"){ document.getElementById("brand").textContent="H&H Office"; document.title="H&H Agri Office"; }
 boot();
 </script>
 </body>
