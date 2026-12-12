@@ -959,9 +959,29 @@ async function refreshBadge(){
 function msgTime(t){ return new Date(t).toLocaleString("en-US",{timeZone:"America/Chicago",weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}); }
 function msgCard(m, extra){
   return h("div",{class:"card msg"+(m.urgent?" urgent":"")+(m.pinned?" pinned":"")},
-    h("div",{class:"muted"},(m.pinned?"📌 Pinned · ":"")+(m.urgent?"⚠ Urgent · ":"")+msgTime(m.created_at)),
+    h("div",{class:"muted"},(m.pinned?"📌 Pinned · ":"")+(m.urgent?"⚠ Urgent · ":"")+msgTime(m.created_at)+(m.edited_at?" · edited "+msgTime(m.edited_at):"")),
     h("div",{class:"msgbody"},m.body),
     extra||null);
+}
+function editMessage(m, card){
+  const body=h("textarea",{style:"min-height:110px",value:m.body});
+  const pin=h("input",{type:"checkbox",style:"width:auto"}); pin.checked=m.pinned;
+  const urg=h("input",{type:"checkbox",style:"width:auto"}); urg.checked=m.urgent;
+  const fresh=h("input",{type:"checkbox",style:"width:auto"});
+  const save=h("button",{class:"btn small",onclick:async()=>{
+    const v=body.value.trim(); if(!v) return toast("Message can't be empty");
+    save.disabled=true;
+    const {error}=await sb.from("hh_messages").update({body:v,pinned:pin.checked,urgent:urg.checked,edited_at:new Date().toISOString()}).eq("id",m.id);
+    if(error){ save.disabled=false; return toast(error.message); }
+    if(fresh.checked) await sb.from("hh_message_reads").delete().eq("message_id",m.id);
+    toast(fresh.checked?"Updated – drivers will see it as new":"Message updated"); loadBoard(); }},"Save");
+  card.replaceChildren(
+    h("div",{class:"t"},"Edit message"),body,
+    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin to top"),
+    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},urg,"Mark urgent"),
+    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},fresh,"Show as new to drivers again"),
+    h("div",{style:"display:flex;gap:6px;margin-top:8px"},save,h("button",{class:"btn alt small",onclick:loadBoard},"Cancel")));
+  body.focus();
 }
 async function loadBoard(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
@@ -1002,6 +1022,7 @@ async function loadBoard(){
         h("div",{class:"muted",style:"margin-top:8px"},"Seen: "+(seen.join(", ")||"nobody yet")),
         not.length?h("div",{class:"muted"},"Not yet: "+not.join(", ")):null,
         h("div",{style:"display:flex;gap:6px;margin-top:8px"},
+          h("button",{class:"btn alt small",onclick:e=>editMessage(m, e.target.closest(".card"))},"Edit"),
           h("button",{class:"btn alt small",onclick:async()=>{ await sb.from("hh_messages").update({pinned:!m.pinned}).eq("id",m.id); loadBoard(); }},m.pinned?"Unpin":"Pin"),
           h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this message?")) return; await sb.from("hh_messages").delete().eq("id",m.id); loadBoard(); }},"Delete"))));
     }));
