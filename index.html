@@ -41,6 +41,10 @@ input,select,textarea{font-size:16px;background:var(--soft);border:1px solid var
 .fcb{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:6px;font-size:15px}.fcb b{font-family:"Barlow Condensed",sans-serif;font-size:24px}
 .gp{margin:8px 0 4px;padding:8px 12px;border-left:4px solid var(--flag);background:rgba(255,255,255,.1);border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:2px;font-size:15px;line-height:1.35}.gp b{font-family:'Barlow Condensed',sans-serif;font-size:22px;color:var(--flag)}.gpl{font-size:12px;opacity:.8}
 .slbl{background:rgba(0,0,0,.72);color:#fff;border-radius:6px;padding:2px 6px;font:600 12px Barlow,sans-serif;white-space:nowrap}.snum{width:22px;height:22px;border-radius:50%;background:#fff;color:#0b1d13;border:2px solid #0b1d13;font:700 12px/18px Barlow,sans-serif;text-align:center}
+.cond>summary,.scd>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer;min-height:28px}.cond>summary::-webkit-details-marker,.scd>summary::-webkit-details-marker{display:none}
+.tip{background:color-mix(in srgb,var(--flag) 22%,var(--card));border:1px solid color-mix(in srgb,var(--flag) 60%,var(--line));border-radius:14px;padding:12px 14px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-start}.tip p{margin:0;flex:1}.tip .x{background:none;border:0;font-size:20px;min-width:36px;min-height:36px;cursor:pointer;color:var(--mute)}
+.help{position:absolute;right:max(4vw,16px);top:calc(14px + env(safe-area-inset-top));min-height:40px;padding:6px 14px;border-radius:99px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-weight:600;cursor:pointer;z-index:3}
+.ob{position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto}.ob .top{padding-bottom:26px}.ob .dots{display:flex;gap:6px;margin-top:12px}.ob .dots i{width:26px;height:4px;border-radius:2px;background:rgba(255,255,255,.3)}.ob .dots i.on{background:var(--flag)}
 .big{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-top:6px}
 .big .n{font-size:clamp(84px,26vw,128px);line-height:.85;color:#fff}
 .big .u{font-size:15px;opacity:.85;padding-bottom:8px}
@@ -205,7 +209,7 @@ function mergeRemote(rows,pushLocal){const remote={};let got=false;
  for(const v of rows){const k=v.key;remote[k]=v;let o;try{o=JSON.parse(v.json)}catch(e){continue}const c=itemFor(k);if(!c||(v.at||0)>(c.at||0)){put(k,o);got=true}}
  if(pushLocal)for(const k of ['profile',...S.courses.map(c=>'c_'+c.id),...S.rounds.map(r=>'r_'+r.id)]){const o=itemFor(k);if(o&&o.at>0&&(!remote[k]||o.at>(remote[k].at||0)))dirty.add(k)}
  if(got)persist();return got}
-async function sbStart(){if(!SB_READY||!AUTH)return;try{const rows=await sbRaw('/rest/v1/user_data?select=key,json,at');COL=sbCol;mergeRemote(rows||[],true);SYNC='Saved to your account'+(AUTH.username?' · @'+AUTH.username:'');render();flush()}catch(e){if(e.message!=='expired'){SYNC='Offline — your changes are kept on this phone and sync when you’re back online.';render()}}}
+async function sbStart(){if(!SB_READY||!AUTH)return;try{const rows=await sbRaw('/rest/v1/user_data?select=key,json,at');COL=sbCol;mergeRemote(rows||[],true);if(OB&&!S.profile.sample){OB=null;OB_DONE=true;S.onboarded=true;persist()}SYNC='Saved to your account'+(AUTH.username?' · @'+AUTH.username:'');render();flush()}catch(e){if(e.message!=='expired'){SYNC='Offline — your changes are kept on this phone and sync when you’re back online.';render()}}}
 async function signUp(){const u=($('#a_user')||{}).value||'',em=($('#a_email')||{}).value||'',pw=($('#a_pass')||{}).value||'';const uname=u.trim().toLowerCase();
  if(!/^[a-z0-9_]{3,20}$/.test(uname)){AMSG='Username: 3–20 letters, numbers or _.';return render()}
  if(!/^\S+@\S+\.\S+$/.test(em.trim())){AMSG='Enter a valid email.';return render()}
@@ -213,12 +217,12 @@ async function signUp(){const u=($('#a_user')||{}).value||'',em=($('#a_email')||
  ABUSY=true;AMSG='Creating your account…';render();
  try{const taken=await sbRaw('/rest/v1/profiles?select=id&username=eq.'+encodeURIComponent(uname),{},false);if(taken&&taken.length){AMSG='That username is taken.';ABUSY=false;return render()}
   const j=await sbRaw('/auth/v1/signup',{method:'POST',body:JSON.stringify({email:em.trim(),password:pw,data:{username:uname}})},false);
-  if(j&&j.access_token){setAuth(j,uname);AMSG='';ABUSY=false;await sbStart();render()}
+  if(j&&j.access_token){setAuth(j,uname);AMSG='';ABUSY=false;await sbStart();if(OB)OB.step=1;render()}
   else{AMODE='login';AMSG='Check your email to confirm your account, then log in.';ABUSY=false;render()}}
  catch(e){ABUSY=false;AMSG=/already/i.test(e.message)?'An account with that email already exists — log in instead.':/database error/i.test(e.message)?'That username is taken.':'Couldn’t create the account: '+e.message;render()}}
 async function logIn(){const em=($('#a_email')||{}).value||'',pw=($('#a_pass')||{}).value||'';if(!em||!pw){AMSG='Enter your email and password.';return render()}
  ABUSY=true;AMSG='Logging in…';render();
- try{const j=await sbRaw('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:em.trim(),password:pw})},false);setAuth(j);AMSG='';ABUSY=false;await sbStart();render()}
+ try{const j=await sbRaw('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:em.trim(),password:pw})},false);setAuth(j);AMSG='';ABUSY=false;await sbStart();if(OB){if(!S.profile.sample){OB=null;OB_DONE=true;S.onboarded=true;persist()}else OB.step=1}render()}
  catch(e){ABUSY=false;AMSG=/invalid/i.test(e.message)?'Wrong email or password.':/confirm/i.test(e.message)?'Confirm your email first, then log in.':'Couldn’t log in: '+e.message;render()}}
 function signOutLocal(msg){AUTH=null;saveAuth();COL=null;try{localStorage.removeItem(KEY);localStorage.removeItem(DKEY)}catch(e){}AMSG=msg||'';location.reload()}
 async function logOut(force){let ok=true;try{ok=await flush()}catch(e){ok=false}if(!ok&&!force&&dirty.size){sheet(`<h2>Some changes aren’t saved</h2><p class="note">${dirty.size} change${dirty.size>1?'s':''} couldn’t reach your account (${esc(SYNCERR||'no connection')}). Logging out now would lose them on this phone.</p><button class="btn pri wide" data-act="savenow">Try saving again</button><button class="btn wide sec" data-act="logoutforce">Log out anyway</button>`);return}try{await sbRaw('/auth/v1/logout',{method:'POST'})}catch(e){}signOutLocal('')}
@@ -313,6 +317,7 @@ function order(c){const n=c.name.toLowerCase();const d=+(n.match(/\d+/)||[0])[0]
  if(/iron|^\d+\s*i$/.test(n))return 30+d;if(/^pw|pitch/.test(n))return 40;if(/^gw|^aw|gap|approach/.test(n))return 41;if(/^sw|sand/.test(n))return 42;if(/^lw|lob/.test(n))return 43;if(/putt/.test(n))return 99;return 50}
 function kind(c){const o=order(c);return o<30?'wood':o<50?'iron':'other'}
 function setCarry(c,v){const roll=(+c.total||0)-(+c.carry||0);const r=roll>0?roll:(kind(c)==='wood'?(/driver/i.test(c.name)?20:12):5);c.carry=Math.max(0,v);c.total=c.carry+r}
+function fillCore(k,v){const set=S.profile.bag.filter(c=>kind(c)===k);const anchor=k==='iron'?set.findIndex(c=>order(c)===37):set.findIndex(c=>order(c)===0);if(!(v>0)||anchor<0)return 0;const step=k==='iron'?12:20;set.forEach((c,i)=>setCarry(c,v-step*(i-anchor)));return set.length}
 function fillSet(k){const inp=k==='iron'?$('#q7'):$('#qd');const v=+(inp&&inp.value);
  const set=S.profile.bag.filter(c=>kind(c)===k);
  const anchor=k==='iron'?set.findIndex(c=>order(c)===37):set.findIndex(c=>order(c)===0);
@@ -362,7 +367,7 @@ function mapTap(p){const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r
  drawMap();mapInfo()}
 function mapInfo(){const r=cur();const el=$('#mapinfo');if(!r||!el)return;const h=hole(r);const g=greenOf(r,h);const c=courseOf(r);
  let ro='';if(TGT){const tt=toTarget(r,h,TGT);const a=tt?tt.d:null,b=g?R(yd(TGT,g)):null;ro=`<div class="readout">${a!=null?`<span>You → spot<br><b>${a}</b> yds</span>`:''}${b!=null?`<span>Spot → green<br><b>${b}</b> yds</span>`:''}${a==null&&b==null?'<span class="note">Mark the green or turn on GPS to measure.</span>':''}</div>${tt?`<p style="margin:0 0 8px">To that spot plays <b class="num" style="font-size:20px">${tt.p}</b> → <b>${esc(tt.club.name)}</b>${tt.pct?` at <b class="num" style="font-size:20px">${tt.pct}%</b> (full swing: ${esc(CD(tt.club))})`:` (${esc(CD(tt.club))})`}${tt.left!=null?` · leaves ${tt.left}${tt.leftClub?' = '+esc(tt.leftClub.name):''}`:''}</p><button class="btn pri" data-act="aimhere">Aim here — use this club</button>`:''}`}
- const modes=[['target','Measure'],['green','Green center'],['front','Front'],['back','Back'],['hazard','Hazard']];
+ const modes=[['target','Measure / target'],['green','Green center'],['front','Front'],['back','Back'],['hazard','Hazard']];
  el.innerHTML=`${IN_CLAUDE?'<p class="note" style="margin-top:0">Satellite imagery loads in the app on your phone — the preview inside Claude blocks it.</p>':''}${MAPMSG?`<p class="note warn" style="margin-top:0">${esc(MAPMSG)}</p>`:''}
   ${ro||`<p class="note" style="margin-top:0">${MMODE==='target'?'Tap where you want the ball to finish — I’ll give you the yardage and the club.':'Tap the map where it is.'}</p>`}
   <div class="lbl">Tap mode</div><div class="chips">${modes.map(([v,l])=>`<button class="chip ${MMODE===v?'on':''}" data-act="mmode" data-v="${v}">${l}</button>`).join('')}</div>
@@ -441,6 +446,52 @@ async function drawShot(){const r=SR;const h=r.holes[SI];const c=S.courses.find(
   if(g&&h.putts){const gp=[g.lat,g.lon];pts.push(gp);L.polyline([e,gp],{color:'#7dff9e',weight:3,dashArray:'5 6',interactive:false}).addTo(SLAYER);lbl(gp,`${h.putts} putt${h.putts>1?'s':''}`,'slbl')}}
  if(g){L.circleMarker([g.lat,g.lon],{radius:6,color:'#fff',weight:2,fillColor:'#ffcf33',fillOpacity:1,interactive:false}).addTo(SLAYER);pts.push([g.lat,g.lon])}
  setTimeout(()=>{SMAP.invalidateSize();if(pts.length>1)SMAP.fitBounds(pts,{padding:[40,40],maxZoom:19});else if(pts.length)SMAP.setView(pts[0],18)},50)}
+
+/* ---------- tips + help ---------- */
+const tipOn=id=>!(S.tips&&S.tips[id]);
+function tipCard(id,html){return tipOn(id)?`<div class="tip" role="note"><p>${html}</p><button class="x" data-act="tipx" data-v="${id}" aria-label="Dismiss tip">✕</button></div>`:''}
+function playTips(r,h){const out=[];const anyShot=S.rounds.some(x=>x.holes.some(y=>y.shots.length));
+ if(!anyShot&&!h.shots.length)out.push(tipCard('logshot','<b>How shot tracking works:</b> tap <b>Log shot</b> right before you swing, walk to your ball, then tap <b>I’m at my ball</b> and say where it finished. That’s it.'));
+ else if(gpsOn()&&!greenOf(r,h))out.push(tipCard('markgreen','<b>Get live GPS yardages:</b> open the <b>Hole map</b>, tap <b>Green center</b>, then tap the middle of the green. You only do it once per hole.'));
+ else if(h.shots.length===1&&tipOn('undo')&&!tipOn('logshot'))out.push(tipCard('undo','Tapped the wrong thing? <b>Undo</b> is up top, and <b>Remove last shot</b> is under This hole.'));
+ return out.join('')}
+function helpSheet(){sheet(`<h2>How to use Golf caddy</h2>
+ <ol style="padding-left:20px;margin:0;line-height:1.5">
+ <li><b>Set up once.</b> Bag tab: your handicap and carries (quick fill from your 7 iron and driver). Course tab: add your course if it isn’t listed.</li>
+ <li><b>Start a round.</b> Play tab: pick course, tees, and tap <b>Get live weather</b>.</li>
+ <li><b>Each hole.</b> The yellow <b>Game plan</b> line says how to play it. The big number is yards to the pin; <b>plays like</b> adds wind, temperature and elevation. <b>Caddy says</b> picks the club — carry first, then total.</li>
+ <li><b>Pick a target.</b> <b>Hole map</b> → tap where you want the ball → <b>Aim here</b>. Short shots show a swing %, like “LW at 71%.”</li>
+ <li><b>Track shots.</b> <b>Log shot</b> before you swing → walk → <b>I’m at my ball</b> → where it finished and how you missed.</li>
+ <li><b>On the green.</b> Enter feet to the pin, count putts, then <b>Holed out</b> and confirm the score.</li>
+ <li><b>After the round.</b> Rounds tab → <b>Shot maps</b>. Trends tab shows your scoring, toughest holes and real club distances.</li>
+ <li><b>First time on a course?</b> Mark each green once on the Hole map for live GPS yardages.</li></ol>
+ <button class="btn wide sec" data-act="rerunsetup">Run first-time setup again</button><button class="btn pri wide sec" data-act="close">Got it</button>`)}
+const helpBtn=()=>'<button class="help" data-act="help" aria-label="How to use">How to use</button>';
+
+/* ---------- first-time setup ---------- */
+let OB=null,OB_DONE=false;
+function needsOnboard(){if(S.onboarded)return false;const real=!S.profile.sample||S.rounds.length||S.courses.some(c=>c.at>0);if(real){S.onboarded=true;persist();return false}return true}
+function obView(){const st=OB.step;const steps=SB_READY?['acct','you','bag','course','done']:['you','bag','course','done'];const k=steps[st];
+ const head=t=>`<header class="top"><h1>${t}</h1><div class="dots">${steps.map((_,i)=>`<i class="${i<=st?'on':''}"></i>`).join('')}</div></header>`;
+ const nav=(next,label='Next',back=true)=>`<div class="row sec" style="justify-content:space-between">${back&&st>0?'<button class="btn" data-act="obback">Back</button>':'<span></span>'}<button class="btn pri" data-act="${next}">${label}</button></div>`;
+ let body='';
+ if(k==='acct'){body=head('Welcome to Golf caddy')+`<div class="wrap"><p>Your caddy on every shot: real yardages, the right club, a plan for every hole, and your history building round after round.</p>
+   ${AUTH?`<section class="card"><p style="margin:0">Signed in as <b>@${esc(AUTH.username||'golfer')}</b>.</p></section>${nav('obnext')}`:`${accountCard()}<button class="btn lnk" data-act="obnext">Skip — use it without an account</button>`}</div>`}
+ if(k==='you')body=head('About you')+`<div class="wrap"><section class="card"><label style="display:block"><span class="lbl">Your name</span><input id="ob_name" value="${esc(S.profile.name||'')}" autocomplete="given-name"></label>
+   <label class="sec" style="display:block"><span class="lbl">Handicap index</span><input id="ob_hi" type="number" step="0.1" inputmode="decimal" value="${S.profile.sample?'':esc(S.profile.hi)}" placeholder="e.g. 12.4"></label><p class="note">No handicap? Use your usual score minus 72 as a rough start.</p></section>${nav('obyou')}</div>`;
+ if(k==='bag')body=head('Your distances')+`<div class="wrap"><section class="card"><p class="note" style="margin-top:0">Two numbers set up your whole bag. Carry is how far it flies before it lands.</p>
+   <label style="display:block"><span class="lbl">7 iron carry (yards)</span><input id="ob_7" type="number" inputmode="numeric" placeholder="e.g. 150"></label>
+   <label class="sec" style="display:block"><span class="lbl">Driver carry (yards)</span><input id="ob_d" type="number" inputmode="numeric" placeholder="e.g. 230"></label>
+   <p class="note">Irons fill in 12 yards apart and woods 20 apart. Fine-tune any club later in the Bag tab.</p></section>${nav('obbag')}</div>`;
+ if(k==='course'){const c0=S.courses.find(x=>x.id===S.setup.courseId)||S.courses[0];const c=setupCourse();
+  body=head('Your course')+`<div class="wrap"><section class="card"><label style="display:block"><span class="lbl">Where do you play most?</span><select data-set="courseId">${S.courses.map(x=>`<option value="${esc(x.id)}" ${x.id===c0.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
+   ${c0.nines?['front','back'].map(g=>`<div class="lbl sec">${g==='front'?'Front 9':'Back 9'}</div><div class="chips">${c0.nines.map(n=>`<button class="chip ${(g==='front'?c.front:c.back).key===n.key?'on':''}" data-act="setnine" data-g="${g}" data-v="${n.key}">${esc(n.name)}</button>`).join('')}</div>`).join(''):''}
+   <div class="lbl sec">Your tees</div><div class="chips">${c.tees.map((t,i)=>`<button class="chip ${i===(S.setup.tee||0)?'on':''}" data-act="settee" data-v="${i}">${esc(t.name)}</button>`).join('')}</div>
+   <button class="btn lnk sec" data-act="obaddcourse">My course isn’t listed</button></section>${nav('obnext')}</div>`}
+ if(k==='done')body=head('You’re set')+`<div class="wrap"><section class="card"><h3>Two things to know</h3><ol style="padding-left:20px;margin:0;line-height:1.5"><li>Tap <b>Log shot</b> right before you swing, then <b>I’m at my ball</b> when you get there.</li><li>The first time you play a hole, mark the green on the <b>Hole map</b> for live GPS yardages.</li></ol>
+   <p class="note">Tap <b>How to use</b> at the top of the Play screen any time for the full guide.</p></section><button class="btn pri wide" data-act="obfinish">Start my first round</button><button class="btn wide sec" data-act="obskip">I’ll start later</button></div>`;
+ return `<div class="ob">${body}</div>`}
+function obGo(d){const steps=SB_READY?5:4;OB.step=Math.max(0,Math.min(steps-1,OB.step+d));render();scrollTo(0,0)}
 
 /* ---------- caddy brain ---------- */
 const planOf=(c,n)=>(c&&c.plans&&c.plans[n])||{};
@@ -554,7 +605,7 @@ function playView(){
   <div class="tiny">${esc(r.courseName)} · ${esc(r.tee)} · thru ${st.n}: ${tp(st.toPar)} (net ${tp(st.netPar)})</div>
   ${strip(r,h)}
   <div class="big">${onGreen&&h.puttFt!=null?`<span class="n num">${h.puttFt}</span><span class="u">feet to the pin<br><span class="tiny">first putt</span></span>`:`<span class="n num">${a.rem.yds}</span><span class="u">yds to pin<br><span class="tiny">${esc(a.rem.src)}</span></span>`}
-   ${onGreen&&h.puttFt!=null?'':`<span class="plays num" style="padding-bottom:8px">plays ${a.p.yds}</span>`}</div>
+   ${onGreen&&h.puttFt!=null?'':`<span class="plays num" style="padding-bottom:8px">plays like ${a.p.yds}</span>`}</div>
   ${a.p.notes.length?`<div class="tiny">${esc(a.p.notes.join(' · '))}</div>`:''}
   <div class="tiny" style="margin-top:4px">${esc(gpsLine())}</div>
   ${fcbLine(r,h)}
@@ -562,6 +613,7 @@ function playView(){
   ${walk?`<div class="walk"><span>Walking to your ball${last.club?' ('+esc(last.club)+')':''}</span><span class="num" style="font-size:28px">${walked||'…'}</span></div>`:''}
  </header>
  <div class="wrap">
+  ${playTips(r,h)}
   ${onGreen?`<section class="card"><h2>On the green</h2>
     <label style="display:block;margin-bottom:10px"><span class="lbl">Feet to the pin</span><input type="number" inputmode="numeric" data-putt="ft" value="${esc(h.puttFt??'')}" placeholder="Pace it off — e.g. 24"></label>
     ${AI_OK()?`<button class="btn dk" style="margin-bottom:10px" data-act="chat">Talk through this putt</button>`:''}
@@ -578,17 +630,18 @@ function playView(){
    :`<button class="btn pri wide" data-act="hit">Log shot ${h.shots.length+1}</button>
     <div class="row" style="justify-content:space-between"><button class="btn lnk" data-act="setdist">Set yardage (rangefinder)</button><button class="btn lnk" data-act="verify">Enter score</button></div>`}
   `}
-  <section class="card"><div class="row" style="justify-content:space-between"><h3>Conditions</h3><button class="btn" data-act="wx">Refresh weather</button></div>
-   <p class="note" style="margin-top:0">${esc(wxLine(r.wx))}</p>${WXMSG?`<p class="note">${esc(WXMSG)}</p>`:''}
+  <details class="card cond" ${S.condOpen?'open':''}><summary><span><b>Conditions</b> · ${esc(r.wx?`${r.wx.temp}°F · wind ${r.wx.wind} ${dirName(r.wx.dir)}`:'none set')}${h.elev?` · ${h.elev>0?'+':''}${h.elev} ft`:''}</span><span class="lbl">Change</span></summary><div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn" data-act="wx">Refresh weather</button></div>${WXMSG?`<p class="note">${esc(WXMSG)}</p>`:''}
    ${r.wx&&r.wx.wind&&!(a.p.wr&&a.p.wr.auto)?`<div class="lbl sec">Wind on this shot</div><div class="chips">${[['Into',0],['Helping',180],['Left→right',270],['Right→left',90],['Ignore',null]].map(([l,v])=>`<button class="chip ${h.windRel===v?'on':''}" data-act="windrel" data-v="${v}">${l}</button>`).join('')}</div>`:''}
    ${a.p.wr&&a.p.wr.auto?'<p class="note">Wind angle set from GPS toward the green.</p>':''}
    <div class="row sec" style="justify-content:space-between"><span class="lbl">Elevation change to target</span><div class="stepper"><button data-act="elev" data-v="-10" aria-label="Lower">−</button><span class="num" style="font-size:22px;min-width:70px">${h.elev>0?'+':''}${h.elev} ft</span><button data-act="elev" data-v="10" aria-label="Higher">+</button></div></div>
    ${!r.wx?`<button class="btn lnk" data-act="wxedit">Enter conditions by hand</button>`:`<button class="btn lnk" data-act="wxedit">Edit conditions</button>`}
-  </section>
+
+  </details>
   ${h.shots.length?`<section class="card"><div class="row" style="justify-content:space-between"><h3>This hole</h3><button class="btn del" data-act="delshot">Remove last shot</button></div><ul class="list">${h.shots.map((s,i)=>`<li><span>${i+1}. ${esc(s.club||'Shot')}${s.feel?' · '+esc(s.feel):''}${[s.ls,s.lr].filter(Boolean).length?' · '+[s.ls,s.lr].filter(Boolean).join('-'):''}</span><span class="num">${s.dist!=null?s.dist+' yds':''} ${s.endLie?esc(LIE[s.endLie]||''):''}</span></li>`).join('')}</ul></section>`:''}
-  <section class="card"><h3>Scorecard</h3>${card(r)}
+  <details class="card scd"><summary><span><b>Scorecard</b> · thru ${st.n} · ${tp(st.toPar)}</span><span class="lbl">Holes</span></summary>${card(r)}
    <div class="chips sec">${r.holes.map((x,i)=>`<button class="chip ${i===r.cur?'on':''}" data-act="goto" data-v="${i}">${x.n}${x.done?' ✓':''}</button>`).join('')}</div>
-   <button class="btn lnk del" data-act="endround">End round early</button></section>
+   <button class="btn lnk del" data-act="endround">End round early</button></details>
+  <div class="row" style="justify-content:center"><button class="btn lnk" data-act="help">How to use</button></div>
   ${SYNC?`<p class="sample">${esc(SYNC)}</p>`:''}
  </div>`}
 function card(r){const half=r.holes.length>9?[r.holes.slice(0,9),r.holes.slice(9)]:[r.holes];
@@ -597,7 +650,7 @@ function setupView(){
  const c=setupCourse();const c0=S.courses.find(x=>x.id===S.setup.courseId)||S.courses[0];const tee=c?c.tees[S.setup.tee]||c.tees[0]:null;
  const hi=+S.profile.hi||0;const done=S.rounds.filter(r=>r.done);
  let chTxt='';if(tee){const par=c.par.reduce((a,b)=>a+(+b||0),0);chTxt=`Course handicap <b class="num" style="font-size:26px">${Math.max(0,R(hi*(+tee.slope||113)/113+((+tee.rating||par)-par)))}</b> (18 holes)`}
- return `<header class="top">${undoBtn()}<h1>Ready to play</h1><p class="tiny" style="margin:6px 0 0">Pick your course, tees and conditions. Your caddy handles the rest.</p>
+ return `<header class="top">${UNDO.length?undoBtn():helpBtn()}<h1>Ready to play</h1><p class="tiny" style="margin:6px 0 0">Pick your course, tees and conditions. Your caddy handles the rest.</p>
   ${c?strip({},{shots:[],yards:1}):''}</header>
  <div class="wrap">
   <section class="card"><h2>New round</h2>
@@ -713,7 +766,7 @@ function trendsView(){const played=[...new Set(S.rounds.filter(r=>r.holes.some(h
   ${holes||(played.length?'<p class="note" style="text-align:center">Pick a course above for hole-by-hole history.</p>':'')}
   ${clubRows?`<section class="card"><h2>Clubs</h2><div class="scroll"><table><tr><th>Club</th><th>Set</th><th>Tracked</th><th>Last 5</th><th>Misses</th></tr>${clubRows}</table></div><p class="note">Tracked distances come from GPS shots, mishits left out.</p></section>`:''}
  </div>`}
-function render(){lastDraw=now();const v=S.tab==='trends'?trendsView():S.tab==='bag'?bagView():S.tab==='course'?courseView():S.tab==='rounds'?roundsView():playView();$('#app').innerHTML=v+(TOAST?`<div class="toast" role="status">${esc(TOAST)}</div>`:'');document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.tab))}
+function render(){lastDraw=now();if(OB||(!cur()&&needsOnboard()&&!OB_DONE)){if(!OB)OB={step:0};$('#app').innerHTML=obView();document.getElementById('tabs').style.display='none';return}document.getElementById('tabs').style.display='';const v=S.tab==='trends'?trendsView():S.tab==='bag'?bagView():S.tab==='course'?courseView():S.tab==='rounds'?roundsView():playView();$('#app').innerHTML=v+(TOAST?`<div class="toast" role="status">${esc(TOAST)}</div>`:'');document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.tab))}
 
 /* ---------- sheets ---------- */
 const LIE={fairway:'Fairway',rough:'Rough',bunker:'Bunker',fringe:'Fringe',green:'Green',pen:'Penalty area',ob:'OB / lost',holed:'In the hole'};
@@ -876,6 +929,16 @@ function act(k,d,el,ev){
  case 'shotmap':openShotMap(d.id);break;
  case 'shothole':SI=+d.v;drawShot();break;
  case 'closeshot':$('#shotwrap').hidden=true;break;
+ case 'tipx':S.tips=S.tips||{};S.tips[d.v]=1;persist();render();break;
+ case 'help':helpSheet();break;
+ case 'rerunsetup':sheet(null);S.onboarded=false;OB={step:0};OB_DONE=false;render();break;
+ case 'obnext':obGo(1);break;
+ case 'obback':obGo(-1);break;
+ case 'obyou':{const n=($('#ob_name')||{}).value||'';const hv=($('#ob_hi')||{}).value;S.profile.name=n.trim();if(hv!==''&&!isNaN(+hv))S.profile.hi=+hv;changed('profile');obGo(1);break}
+ case 'obbag':{const v7=+(($('#ob_7')||{}).value||0),vd=+(($('#ob_d')||{}).value||0);if(v7>0)fillCore('iron',v7);if(vd>0)fillCore('wood',vd);if(v7>0||vd>0)changed('profile');obGo(1);break}
+ case 'obaddcourse':OB=null;OB_DONE=true;S.onboarded=true;persist();S.tab='course';render();addCourseSheet();break;
+ case 'obfinish':OB=null;OB_DONE=true;S.onboarded=true;S.tab='play';persist();render();break;
+ case 'obskip':OB=null;OB_DONE=true;S.onboarded=true;persist();render();break;
  case 'undo':undo();break;
  case 'fill':fillSet(d.v);break;
  case 'nudge':{const c=S.profile.bag.find(c=>c.id===d.id);if(c){setCarry(c,(+c.carry||0)+(+d.v));changed('profile');render()}break}
@@ -963,6 +1026,7 @@ document.addEventListener('change',e=>{const t=e.target;const ds=t.dataset;const
  if(ds.hole!=null){const i=+ds.hole;if(ds.f==='par')c.par[i]=+val||4;else if(ds.f==='hcp')c.hcp[i]=+val||i+1;else c.tees[+ds.f.slice(1)].yards[i]=val===''?'':+val;changed('c_'+c.id);render()}
 });
 document.addEventListener('submit',e=>{if(e.target.id==='authform'){e.preventDefault();AMODE==='signup'?signUp():logIn()}});
+document.addEventListener('toggle',e=>{if(e.target.classList&&e.target.classList.contains('cond'))S.condOpen=e.target.open},true);
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='qin'){const q=e.target.value;e.target.value='';ask(q)}if(e.key==='Escape'&&SH)close()});
 if(cur()||window.Capacitor)startGPS();
 render();
