@@ -130,7 +130,7 @@ function h(tag, attrs={}, ...kids){
   return el;
 }
 const $app=()=>document.getElementById("app");
-function toast(msg){ const t=h("div",{class:"toast"},msg); document.body.append(t); setTimeout(()=>t.remove(),2600); }
+function toast(msg){ const t=h("div",{class:"toast"},msg); document.body.append(t); setTimeout(()=>t.remove(),Math.max(2600,msg.length*70)); }
 function money(v){ return v==null||v===""||isNaN(v)?"—":"$"+Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function num(v,d=2){ return v==null||v===""||isNaN(v)?"—":Number(v).toLocaleString("en-US",{maximumFractionDigits:d}); }
 function fmtTime(ts){ return ts? new Date(ts).toLocaleTimeString("en-US",{timeZone:"America/Chicago",hour:"numeric",minute:"2-digit"}):"—"; }
@@ -227,44 +227,35 @@ function renderAuth(mode){
       h("p",{class:"muted center"},"H&H Agri office. Drivers use the H&H Driver app.")));
     return;
   }
-  // driver: phone + text code
+  // driver: cell number + 4-digit PIN
   const phone=h("input",{type:"tel",inputmode:"tel",placeholder:"(870) 555-1234",autocomplete:"tel-national"});
-  const code=h("input",{type:"text",inputmode:"numeric",autocomplete:"one-time-code",placeholder:"6-digit code",maxlength:"8",style:"font-size:22px;letter-spacing:4px;text-align:center"});
-  const step2=h("div",{class:"hide"});
-  const sendBtn=h("button",{class:"btn",type:"submit"},"Text me a code");
-  let e164=null;
-  const send=async e=>{
-    e?.preventDefault(); msg.replaceChildren();
-    e164=toE164(phone.value); if(!e164) return fail("Enter a 10-digit phone number");
-    sendBtn.disabled=true; sendBtn.textContent="Sending…";
-    try{
-      const ok=await sb.rpc("hh_phone_allowed",{p:e164});
-      if(ok.error) throw ok.error;
-      if(!ok.data) throw new Error("That number isn't set up yet. Ask the office to add you.");
-      const uname="drv"+e164.slice(-4)+Math.random().toString(36).slice(2,8);
-      const { error } = await sb.auth.signInWithOtp({ phone:e164, options:{ data:{ username:uname } } });
-      if(error) throw error;
-      step2.classList.remove("hide"); msg.replaceChildren(h("div",{class:"ok"},"Code sent to "+fmtPhone(e164)+"."));
-      setTimeout(()=>code.focus(),50);
-    }catch(err){ fail(err); }
-    sendBtn.disabled=false; sendBtn.textContent="Text me a code";
-  };
-  const verifyBtn=h("button",{class:"btn",type:"submit"},"Log in");
-  const verify=async e=>{
+  const pin=h("input",{type:"password",inputmode:"numeric",pattern:"[0-9]*",autocomplete:"current-password",placeholder:"••••",maxlength:"4",style:"font-size:24px;letter-spacing:10px;text-align:center"});
+  const btn=h("button",{class:"btn",type:"submit"},"Log in");
+  try{ const last=localStorage.getItem("hh-last-phone"); if(last) phone.value=fmtPhone(last); }catch(_){}
+  const login=async e=>{
     e.preventDefault(); msg.replaceChildren();
-    const tok=code.value.replace(/\D/g,""); if(tok.length<6) return fail("Enter the code from the text");
-    verifyBtn.disabled=true;
-    const { error } = await sb.auth.verifyOtp({ phone:e164, token:tok, type:"sms" });
-    verifyBtn.disabled=false; if(error) fail(error);
+    const d=driverDigits(phone.value); if(!d) return fail("Enter your 10-digit cell number");
+    if(!/^\d{4}$/.test(pin.value)) return fail("Enter your 4-digit PIN");
+    btn.disabled=true; btn.textContent="Logging in…";
+    const { error } = await sb.auth.signInWithPassword({ email:driverEmail(d), password:driverPassword(d,pin.value) });
+    btn.disabled=false; btn.textContent="Log in";
+    if(error) return fail(/invalid/i.test(error.message)?"Wrong cell number or PIN. Ask the office if you need it reset.":error.message);
+    try{ localStorage.setItem("hh-last-phone",d); }catch(_){}
   };
-  step2.append(h("form",{onsubmit:verify},h("label",{},"Code"),code,verifyBtn),
-    h("button",{class:"btn alt",onclick:()=>send()},"Resend code"));
   $app().replaceChildren(
     h("div",{class:"card"},
       h("h2",{},"Driver login"),
-      h("form",{onsubmit:send},h("label",{},"Cell phone"),phone,sendBtn),
-      step2, msg),
-    h("p",{class:"muted center"},"Add to your home screen to use it like an app."));
+      h("form",{onsubmit:login},h("label",{},"Cell phone"),phone,h("label",{},"4-digit PIN"),pin,btn), msg),
+    h("p",{class:"muted center"},"Forgot your PIN? Ask the office to reset it."));
+}
+function driverDigits(v){ const d=String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,""); return d.length===10?d:null; }
+function driverEmail(d){ return "driver."+d+"@example.com"; }
+function driverPassword(d,pin){ return "hh-"+pin+"-"+d; }
+async function adminCall(body){
+  const { data, error } = await sb.functions.invoke("hh-admin",{ body });
+  if(error){ let m=error.message; try{ const j=await error.context.json(); if(j?.error) m=j.error; }catch(_){} throw new Error(m); }
+  if(data?.error) throw new Error(data.error);
+  return data;
 }
 function renderNotListed(msgText){
   setHeader(); document.getElementById("nav").classList.add("hide");
@@ -472,8 +463,7 @@ function weekStart(d){ const [y,m,dd]=d.split("-").map(Number); const dt=new Dat
 function addDays(d,n){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd+n); return dt.toLocaleDateString("en-CA"); }
 async function loadOffice(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
-  const [m,inv]=await Promise.all([sb.from("hh_members").select("*").order("display_name"), sb.from("hh_driver_invites").select("*").order("display_name")]);
-  S.members=m.data||[]; S.invites=inv.data||[];
+  const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[];
   const ws=weekStart(S.adminDate), we=addDays(ws,6);
   const [sh,up]=await Promise.all([
     sb.from("hh_shifts").select("*").gte("work_date",ws).lte("work_date",we).order("work_date",{ascending:false}),
@@ -509,7 +499,6 @@ function renderOffice(){
       O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week.")),
     h("div",{class:"card"},h("h2",{},"Drivers"),
       S.members.filter(m=>m.approved).map(m=>teamRow(m)),
-      (S.invites||[]).map(i=>inviteRow(i)),
       addDriverForm())
   );
 }
@@ -526,9 +515,14 @@ function teamRow(m){
   return h("div",{class:"item"},h("div",{class:"body"},
     h("div",{class:"t"},m.display_name+(m.role==="admin"?" (office)":"")),
     m.phone?h("div",{class:"muted"},fmtPhone(m.phone)):null,
-    m.role!=="admin"?[truck,h("div",{style:"margin-top:6px"},h("button",{class:"btn alt small",onclick:async()=>{
-      if(!confirm("Remove "+m.display_name+"? They won't be able to log in. Their past days stay on file.")) return;
-      const {error}=await sb.from("hh_members").update({approved:false}).eq("user_id",m.user_id); if(error) return toast(error.message); loadOffice(); }},"Remove access"))]:null));
+    m.role!=="admin"?[truck,h("div",{style:"margin-top:6px;display:flex;gap:6px"},
+      h("button",{class:"btn alt small",onclick:async()=>{
+        const p=prompt("New 4-digit PIN for "+m.display_name); if(p==null) return;
+        if(!/^\d{4}$/.test(p)) return toast("PIN must be 4 digits");
+        try{ await adminCall({action:"set_pin",phone:m.phone,pin:p}); toast("PIN changed – tell "+m.display_name.split(" ")[0]+" the new PIN"); }catch(e){ toast(e.message); } }},"Change PIN"),
+      h("button",{class:"btn alt small",onclick:async()=>{
+        if(!confirm("Remove "+m.display_name+"? They won't be able to log in. Their past days stay on file.")) return;
+        try{ await adminCall({action:"remove_driver",user_id:m.user_id}); toast("Removed"); loadOffice(); }catch(e){ toast(e.message); } }},"Remove access"))]:null));
 }
 function inviteRow(i){
   return h("div",{class:"item"},h("div",{class:"body"},
@@ -539,13 +533,17 @@ function inviteRow(i){
 function addDriverForm(){
   const name=h("input",{placeholder:"Driver name"});
   const phone=h("input",{type:"tel",inputmode:"tel",placeholder:"Cell phone"});
+  const pin=h("input",{type:"text",inputmode:"numeric",maxlength:"4",placeholder:"4-digit PIN"});
   const truck=h("select",{},h("option",{value:""},"Default truck"),S.trucks.map(t=>h("option",{value:t.id},t.label||t.id)));
+  const btn=h("button",{class:"btn",onclick:async()=>{
+      const d=driverDigits(phone.value); if(!name.value.trim()) return toast("Enter a name"); if(!d) return toast("Enter a 10-digit cell number");
+      if(!/^\d{4}$/.test(pin.value)) return toast("PIN must be 4 digits");
+      btn.disabled=true; btn.textContent="Adding…";
+      try{ await adminCall({action:"create_driver",name:name.value.trim(),phone:d,pin:pin.value,truck:truck.value||null});
+        toast(name.value.trim()+" added. They log in with "+fmtPhone(d)+" and PIN "+pin.value); loadOffice(); }
+      catch(e){ toast(e.message); btn.disabled=false; btn.textContent="Add driver"; } }},"Add driver");
   return h("div",{style:"border-top:1px solid var(--line);margin-top:8px;padding-top:6px"},
-    h("h3",{},"Add a driver"),name,h("div",{class:"row",style:"margin-top:8px"},phone,truck),
-    h("button",{class:"btn",onclick:async()=>{
-      const p=toE164(phone.value); if(!name.value.trim()) return toast("Enter a name"); if(!p) return toast("Enter a 10-digit cell number");
-      const {error}=await sb.from("hh_driver_invites").upsert({phone:p,display_name:name.value.trim(),default_truck:truck.value||null});
-      if(error) return toast(error.message); toast(name.value.trim()+" added – they can log in with their phone now"); loadOffice(); }},"Add driver"));
+    h("h3",{},"Add a driver"),name,h("div",{class:"row",style:"margin-top:8px"},phone,pin),h("div",{style:"margin-top:8px"},truck),btn);
 }
 function officeDay(s){
   const ups=S.office.uploads.filter(u=>u.shift_id===s.id);
