@@ -39,6 +39,7 @@ input,select,textarea{font-size:16px;background:var(--soft);border:1px solid var
 .readout{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0 8px}.readout b{font-family:"Barlow Condensed",sans-serif;font-size:30px;line-height:1}
 .maplbl{background:rgba(0,0,0,.65);color:#fff;border:0;border-radius:6px;padding:2px 6px;font:600 13px Barlow,sans-serif;white-space:nowrap}
 .fcb{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:6px;font-size:15px}.fcb b{font-family:"Barlow Condensed",sans-serif;font-size:24px}
+.gp{margin:8px 0 4px;padding:8px 12px;border-left:4px solid var(--flag);background:rgba(255,255,255,.1);border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:2px;font-size:15px;line-height:1.35}.gp b{font-family:'Barlow Condensed',sans-serif;font-size:22px;color:var(--flag)}.gpl{font-size:12px;opacity:.8}
 .big{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-top:6px}
 .big .n{font-size:clamp(84px,26vw,128px);line-height:.85;color:#fff}
 .big .u{font-size:15px;opacity:.85;padding-bottom:8px}
@@ -73,10 +74,12 @@ td input{min-height:40px;padding:6px 4px;width:60px;text-align:right}td input.w{
 .sc td,.sc th{text-align:center;padding:5px 3px;font-size:14px}
 .u1{color:var(--bad)}.d1{color:var(--good);font-weight:700}
 .qf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:end}.qf .lbl:last-child{grid-column:1/-1}
-.crow{display:grid;grid-template-columns:minmax(0,1fr) 128px 58px 30px;gap:6px;align-items:start;padding:6px 0;border-top:1px solid var(--line)}.crow.hd{border:0;padding-bottom:0}
+.crow{display:grid;grid-template-columns:24px minmax(0,1fr) 116px 56px 28px;transition:transform .15s;background:var(--card);gap:6px;align-items:start;padding:6px 0;border-top:1px solid var(--line)}.crow.hd{border:0;padding-bottom:0}
 .crow input{padding:8px 6px}.cstep{display:flex;align-items:center;gap:3px}.cstep input{text-align:center;padding:8px 2px}
-.cstep button{flex:none;width:36px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-size:20px;cursor:pointer}
+.cstep button{flex:none;width:32px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-size:20px;cursor:pointer}
 .crow .del{padding:8px 0}
+.grip{touch-action:none;cursor:grab;height:44px;display:flex;align-items:center;justify-content:center;color:var(--mute);border:0;background:none;padding:0}
+.crow.dragging{position:relative;z-index:5;transition:none;box-shadow:0 8px 24px rgba(0,0,0,.28);border-radius:10px}.crow.flash{animation:flash 1.6s ease-out}@keyframes flash{from{background:color-mix(in srgb,var(--flag) 45%,var(--card))}}
 .stepper{display:flex;align-items:center;gap:10px}.stepper .num{font-size:34px;min-width:44px;text-align:center}
 .stepper button{width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--soft);font-size:24px;cursor:pointer}
 .tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
@@ -268,6 +271,15 @@ function wxForm(w){w=w||{temp:'',wind:'',dir:0,elevFt:''};return `
  </div>`}
 
 /* ---------- bag helpers ---------- */
+let NEWCLUB=null,DRAG=null;
+document.addEventListener('pointerdown',e=>{const g=e.target.closest('.grip');if(!g)return;e.preventDefault();const row=g.closest('.crow');const rows=[...document.querySelectorAll('.crow[data-id]')];const from=rows.indexOf(row);
+ DRAG={row,rows,from,to:from,start:e.clientY,mids:rows.map(r=>{const b=r.getBoundingClientRect();return b.top+b.height/2}),h:row.getBoundingClientRect().height};row.classList.add('dragging');try{g.setPointerCapture(e.pointerId)}catch(_){}});
+document.addEventListener('pointermove',e=>{if(!DRAG)return;e.preventDefault();const D=DRAG;const dy=e.clientY-D.start;D.row.style.transform=`translateY(${dy}px)`;const y=D.mids[D.from]+dy;
+ let to=0;D.mids.forEach((m,i)=>{if(i!==D.from&&y>m)to++});D.to=to;
+ D.rows.forEach((r,i)=>{if(i===D.from)return;let t=0;if(D.from<to&&i>D.from&&i<=to)t=-D.h;if(to<D.from&&i>=to&&i<D.from)t=D.h;r.style.transform=t?`translateY(${t}px)`:''})},{passive:false});
+function endDrag(){if(!DRAG)return;const D=DRAG;DRAG=null;D.rows.forEach(r=>{r.style.transform='';r.classList.remove('dragging')});
+ if(D.to!==D.from){const bag=S.profile.bag;const [m]=bag.splice(D.from,1);bag.splice(D.to,0,m);changed('profile')}render()}
+document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
 let QMSG='';
 function order(c){const n=c.name.toLowerCase();const d=+(n.match(/\d+/)||[0])[0];
  if(/driver/.test(n))return 0;if(/wood|\bw$/.test(n))return 10+(d||3);if(/hybrid|\bh$/.test(n))return 20+(d||4);
@@ -275,7 +287,7 @@ function order(c){const n=c.name.toLowerCase();const d=+(n.match(/\d+/)||[0])[0]
 function kind(c){const o=order(c);return o<30?'wood':o<50?'iron':'other'}
 function setCarry(c,v){const roll=(+c.total||0)-(+c.carry||0);const r=roll>0?roll:(kind(c)==='wood'?(/driver/i.test(c.name)?20:12):5);c.carry=Math.max(0,v);c.total=c.carry+r}
 function fillSet(k){const inp=k==='iron'?$('#q7'):$('#qd');const v=+(inp&&inp.value);
- S.profile.bag.sort((a,b)=>order(a)-order(b));const set=S.profile.bag.filter(c=>kind(c)===k);
+ const set=S.profile.bag.filter(c=>kind(c)===k);
  const anchor=k==='iron'?set.findIndex(c=>order(c)===37):set.findIndex(c=>order(c)===0);
  if(!(v>0)){QMSG='Enter a carry distance first.';render();return}
  if(anchor<0){QMSG=k==='iron'?'Add a “7 Iron” to your bag first.':'Add a “Driver” to your bag first.';render();return}
@@ -389,12 +401,39 @@ function tendency(r){let L=0,Rt=0,F=0,Sh=0,Lg=0;for(const h of r.holes)for(const
  if(Sh>=2&&Sh>Lg)return `You’ve come up short ${Sh} times today — take one more club.`;
  if(Lg>=2&&Lg>Sh)return `You’ve gone long ${Lg} times today — take one less club or swing smooth.`;
  if(F>=2)return `${F} mishits on contact today — one more club, smooth tempo.`;return ''}
+/* ---------- game plan (per hole) ---------- */
+function holePlan(c,h,skipId){const cl=clubs();if(!cl.length||!h.yards)return null;const y=+h.yards,long=cl[0];
+ const shortC=cl[cl.length-1],fullMin=shortC.carry;const isW=x=>order(x)>=40&&order(x)<50;
+ const fav=cl.reduce((a,x)=>Math.abs(x.carry-100)<Math.abs(a.carry-100)?x:a,cl[0]);
+ const up=planOf(c,h.n);const userClub=up.club&&cl.find(x=>x.name===up.club);let teeClub,tee,plan;
+ const into=L=>L<Math.round(fullMin*0.75)?`a partial ${shortC.name}`:fit(cl,L).name;
+ if(h.par===3){teeClub=userClub||fit(cl,y);tee=teeClub.name;plan=h.hcp<=6?'Center of the green, two putts.':(isW(teeClub)||teeClub.carry<=fav.carry+25)?'Birdie hole — attack the pin.':'Middle of the green.'}
+ else if(h.par===4){const dL=y-long.total;
+  if(userClub){teeClub=userClub;const L=y-teeClub.total;tee=teeClub===long?long.name:`${teeClub.name} to ~${Math.max(0,R(L))}`;plan=L>15?`~${R(L)} left = ${into(L)}.`:'Green is in range.'}
+  else if(dL<=15){const lay=fit(cl,Math.max(0,y-fav.carry),'total');teeClub=lay;tee=`${lay.name} to ~${R(y-lay.total)}`;plan=`Full ${fav.name} in. ${long.name} can reach — go only if the miss is safe.`}
+  else{const tc=cl.filter(x=>x.total>=150);let best=null;const okL=L=>L>=Math.round(fullMin*0.75);for(const t of tc){if(okL(y-t.total)){best=t;break}}best=best||tc[tc.length-1]||long;
+   const L=y-best.total;teeClub=best;tee=best===long?long.name:`${best.name} to ~${R(L)}`;
+   plan=`~${R(L)} left = ${into(L)}.`+(best!==long?` ${long.name} leaves an awkward ${R(dL)}-yd shot.`:'')}
+  if(h.hcp<=2)plan+=' Hardest hole — par is a win.'}
+ else{teeClub=userClub||long;const L=y-teeClub.total;const fw=cl.find(x=>!/driver/i.test(x.name))||long;tee=teeClub.name;
+  if(L<=fw.total+5){plan=`~${Math.max(0,R(L))} left = ${L>15?into(L):'on in two'}. Reachable in two${L<=fav.carry+80?' — real eagle look':''}.`}
+  else{const lay=fit(cl,Math.max(0,L-fav.carry),'total');plan=`Lay up with ${lay.name} to ~${fav.carry} for a full ${fav.name}.`}}
+ if(h.given&&h.par>3&&h.hcp<=6)plan+=' You get a stroke — bogey is net par.';
+ const hh=c?holeHist(c.id,h.n,skipId):null;if(hh&&hh.k>=2)plan+=` You average ${hh.avg.toFixed(1)} here.`;
+ if(up.trouble)plan+=` Trouble: ${up.trouble}`;
+ return{teeClub,tee,plan}}
+function planSummary(c,ti){const tee=c&&c.tees[ti];if(!tee||!clubs().length)return '';let p5=0,r5=0,p4=0,w4=0;
+ c.par.forEach((p,i)=>{const h={n:i+1,par:+p,yards:+tee.yards[i],hcp:+c.hcp[i],given:0};const g=holePlan(c,h,null);if(!g)return;if(h.par===5){p5++;if(/Reachable/.test(g.plan))r5++}if(h.par===4){p4++;const m=g.plan.match(/~(\d+) left/);if(m&&+m[1]<=130)w4++}});
+ if(!p5&&!p4)return '';return `${p5?`${r5} of ${p5} par 5s reachable in two`:''}${p5&&p4?' · ':''}${p4?`${w4} of ${p4} par 4s leave a wedge or less`:''}. A full-swing number beats chasing driver to an awkward 40-yarder.`}
+
 function advise(r,h){
  const rem=remaining(r,h);const p=plays(rem.yds,r,h);const cl=clubs();const first=h.shots.length===0;const out={rem,p,club:null,why:'',aim:'',tend:tendency(r)};
  if(!cl.length){out.why='Add your clubs in the Bag tab.';return out}
  const long=cl[0],short=cl[cl.length-1];const P=p.yds;
  const plan=planOf(courseOf(r),h.n);out.trouble=plan.trouble||'';const pc=first&&plan.club&&cl.find(c=>c.name===plan.club);
+ const gp=!pc&&first&&h.par>=4?holePlan(courseOf(r),h,r.id):null;
  if(pc){out.club=pc;out.why=`Your plan here: ${pc.name} off the tee — ${CD(pc)}, leaving ~${Math.max(0,P-pc.total)} in.`}
+ else if(gp&&gp.teeClub){out.club=gp.teeClub;out.why=`Game plan: ${gp.tee} — ${CD(gp.teeClub)}.`}
  else if(first&&h.par>=4&&P>=long.total-5){out.club=long;out.why=`Tee shot — ${long.name}: ${CD(long)}, leaving roughly ${Math.max(0,P-long.total)} in.`}
  else if(!first&&P>long.total+15){const w=cl.reduce((a,c)=>Math.abs(c.carry-100)<Math.abs(a.carry-100)?c:a,cl[0]);const c=fit(cl,P-w.carry,'total');out.club=c;out.why=`Can’t reach. Lay up with ${c.name} — ${CD(c)} — to leave ~${Math.max(0,P-c.total)}, a full ${w.name}.`}
  else if(P<short.carry-5){out.club=short;const pct=Math.max(30,Math.min(95,R(P/short.carry*20)*5));out.why=`Inside a full ${short.name} (${CD(short)}). About a ${pct}% swing.`}
@@ -441,6 +480,7 @@ function playView(){
  const green=greenOf(r,h);
  return `<header class="top">${undoBtn()}
   <div class="meta" style="padding-right:96px"><h1>Hole ${h.n}</h1><span class="num" style="font-size:22px">Par ${h.par} · ${h.yards} yds</span><span>HCP ${h.hcp}</span>${h.given?`<span class="badge">${h.given} stroke${h.given>1?'s':''}</span>`:''}</div>
+  ${(()=>{const g=holePlan(courseOf(r),h,r.id);return g?`<div class="gp"><span class="gpl">Game plan</span><b>${esc(g.tee)}</b><span>${esc(g.plan)}</span></div>`:''})()}
   <div class="tiny">${esc(r.courseName)} · ${esc(r.tee)} · thru ${st.n}: ${tp(st.toPar)} (net ${tp(st.netPar)})</div>
   ${strip(r,h)}
   <div class="big">${onGreen&&h.puttFt!=null?`<span class="n num">${h.puttFt}</span><span class="u">feet to the pin<br><span class="tiny">first putt</span></span>`:`<span class="n num">${a.rem.yds}</span><span class="u">yds to pin<br><span class="tiny">${esc(a.rem.src)}</span></span>`}
@@ -495,6 +535,7 @@ function setupView(){
    ${c?`<div class="lbl sec">Tees</div><div class="chips">${c.tees.map((t,i)=>`<button class="chip ${t===tee?'on':''}" data-act="settee" data-v="${i}">${esc(t.name||'Tee '+(i+1))} <span class="num">${(t.yards||[]).reduce((a,b)=>a+(+b||0),0)}</span></button>`).join('')}</div>`:''}
    <div class="lbl sec">Holes</div><div class="chips">${[['18','18 holes'],['front','Front 9'],['back','Back 9']].map(([v,l])=>`<button class="chip ${S.setup.span===v?'on':''}" data-act="span" data-v="${v}">${l}</button>`).join('')}</div>
    <div class="grid2 sec"><label><span class="lbl">Handicap index</span><input type="number" step="0.1" inputmode="decimal" data-prof="hi" value="${esc(S.profile.hi)}"></label><div><span class="lbl">&nbsp;</span><p style="margin:8px 0 0;font-size:17px;line-height:1.2">${chTxt}</p></div></div>
+   ${c&&tee?(()=>{const t=planSummary(c,c.tees.indexOf(tee));return t?`<p class="note"><b>Game plan:</b> ${esc(t)}</p>`:''})():''}
    ${c&&c.note?`<p class="sample">${esc(c.note)}</p>`:''}
    ${S.profile.sample?'<p class="sample">Using sample club yardages — set yours in the Bag tab.</p>':''}
   </section>
@@ -524,13 +565,13 @@ function bagView(){const L=learned();
    ${QMSG?`<p class="note">${esc(QMSG)}</p>`:''}
   </section>
   <section class="card"><h2>Clubs</h2>${S.profile.sample?'<p class="sample">Sample yardages — replace with yours.</p>':''}
-   <div class="crow hd"><span class="lbl">Club</span><span class="lbl" style="text-align:center">Carry</span><span class="lbl">Total</span><span></span></div>
-   ${S.profile.bag.map(c=>{const l=L[c.name];return `<div class="crow"><div><input data-bag="${esc(c.id)}" data-f="name" value="${esc(c.name)}" aria-label="Club name">${l?`<button class="btn lnk" style="min-height:30px;padding:2px 0;font-size:13px" data-act="uselearn" data-id="${esc(c.id)}" data-v="${l.avg}">Tracked ${l.avg} (${l.n}) · use</button>`:''}</div>
+   <div class="crow hd"><span></span><span class="lbl">Club</span><span class="lbl" style="text-align:center">Carry</span><span class="lbl">Total</span><span></span></div>
+   ${S.profile.bag.map(c=>{const l=L[c.name];return `<div class="crow${c.id===NEWCLUB?' flash':''}" data-id="${esc(c.id)}"><button class="grip" aria-label="Drag to reorder ${esc(c.name)}" title="Drag to reorder"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3" r="1.5"/><circle cx="11" cy="3" r="1.5"/><circle cx="5" cy="8" r="1.5"/><circle cx="11" cy="8" r="1.5"/><circle cx="5" cy="13" r="1.5"/><circle cx="11" cy="13" r="1.5"/></svg></button><div><input data-bag="${esc(c.id)}" data-f="name" value="${esc(c.name)}" aria-label="Club name">${l?`<button class="btn lnk" style="min-height:30px;padding:2px 0;font-size:13px" data-act="uselearn" data-id="${esc(c.id)}" data-v="${l.avg}">Tracked ${l.avg} (${l.n}) · use</button>`:''}</div>
     <div class="cstep"><button data-act="nudge" data-id="${esc(c.id)}" data-v="-1" aria-label="Carry minus 1">−</button><input type="number" inputmode="numeric" data-bag="${esc(c.id)}" data-f="carry" value="${esc(c.carry)}" aria-label="Carry yards"><button data-act="nudge" data-id="${esc(c.id)}" data-v="1" aria-label="Carry plus 1">+</button></div>
     <input type="number" inputmode="numeric" data-bag="${esc(c.id)}" data-f="total" value="${esc(c.total)}" aria-label="Total yards">
     <button class="btn lnk del" data-act="delclub" data-id="${esc(c.id)}" aria-label="Remove club">✕</button></div>`}).join('')}
    <button class="btn sec" data-act="addclub">Add club</button>
-   <p class="note">Total moves with carry, keeping each club’s roll. “Tracked” is your real average from GPS shots (mishits left out).</p></section>
+   <p class="note">Drag the dots to move a club in your bag. Total moves with carry, keeping each club’s roll. “Tracked” is your real average from GPS shots (mishits left out).</p></section>
  </div>`}
 function courseView(){
  const c=S.courses.find(x=>x.id===S.editCourse)||S.courses[0];
@@ -750,7 +791,19 @@ function act(k,d,el,ev){
  case 'undo':undo();break;
  case 'fill':fillSet(d.v);break;
  case 'nudge':{const c=S.profile.bag.find(c=>c.id===d.id);if(c){setCarry(c,(+c.carry||0)+(+d.v));changed('profile');render()}break}
- case 'addclub':S.profile.bag.push({id:uid(),name:'New club',carry:0,total:0});changed('profile');render();break;
+ case 'addclub':{const have=new Set(S.profile.bag.map(c=>c.name.toLowerCase()));const opts=['Driver','3 Wood','5 Wood','7 Wood','2 Hybrid','3 Hybrid','4 Hybrid','5 Hybrid','2 Iron','3 Iron','4 Iron','5 Iron','6 Iron','7 Iron','8 Iron','9 Iron','PW','GW','AW','SW','LW'].filter(n=>!have.has(n.toLowerCase()));
+  sheet(`<h2>Add a club</h2><div class="lbl">Pick one or type your own</div><div class="chips" style="margin:6px 0 10px">${opts.map(n=>`<button class="chip" data-act="acpick" data-v="${n}">${n}</button>`).join('')}</div>
+  <label style="display:block"><span class="lbl">Club name</span><input id="ac_name" placeholder="e.g. 4 Hybrid or 60° wedge"></label>
+  <div class="grid2 sec"><label><span class="lbl">Carry yds</span><input id="ac_carry" type="number" inputmode="numeric"></label><label><span class="lbl">Total yds</span><input id="ac_total" type="number" inputmode="numeric" placeholder="optional"></label></div>
+  <p class="note">It goes into the right slot in your bag. Drag it after if you want it somewhere else.</p>
+  <button class="btn pri wide sec" data-act="doaddclub">Add to bag</button><button class="btn wide sec" data-act="close">Cancel</button>`);break}
+ case 'acpick':{const i=$('#ac_name');if(i)i.value=d.v;document.querySelectorAll('[data-act=acpick]').forEach(b=>b.classList.toggle('on',b===el));const c2=$('#ac_carry');if(c2)c2.focus();break}
+ case 'doaddclub':{const name=(($('#ac_name')||{}).value||'').trim().slice(0,30);if(!name){const i=$('#ac_name');if(i)i.focus();break}
+  const carry=Math.max(0,+(($('#ac_carry')||{}).value||0));const tv=(($('#ac_total')||{}).value||'');const c={id:uid(),name,carry,total:0};
+  if(tv!=='')c.total=Math.max(carry,+tv);else setCarry(c,carry);
+  const bag=S.profile.bag;const o=order(c);let at=bag.length;
+  if(o<50){at=bag.findIndex(x=>order(x)>o);if(at<0)at=bag.length}else if(carry>0){at=bag.findIndex(x=>+x.carry>0&&+x.carry<carry&&!/putt/i.test(x.name));if(at<0)at=bag.length}
+  bag.splice(at,0,c);NEWCLUB=c.id;changed('profile');close();setTimeout(()=>{const r2=document.querySelector(`.crow[data-id="${c.id}"]`);if(r2)r2.scrollIntoView({block:'center',behavior:'smooth'})},50);setTimeout(()=>{NEWCLUB=null},2000);break}
  case 'delclub':S.profile.bag=S.profile.bag.filter(c=>c.id!==d.id);changed('profile');render();break;
  case 'uselearn':{const c=S.profile.bag.find(c=>c.id===d.id);if(c){const diff=(+c.total||0)-(+c.carry||0);c.total=+d.v;c.carry=Math.max(0,+d.v-Math.max(0,diff));changed('profile');render()}break}
  case 'newcourse':{const c={id:uid(),at:0,name:'New course',par:Array(18).fill(4),hcp:[...Array(18).keys()].map(i=>i+1),greens:{},tees:[{name:'White',rating:'',slope:'',yards:Array(18).fill('')}]};S.courses.push(c);S.editCourse=c.id;changed('c_'+c.id);render();break}
