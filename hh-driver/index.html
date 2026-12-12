@@ -78,6 +78,23 @@ td.n,th.n{text-align:right}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 80px);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:90vw}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
+.invdoc{background:#fff;color:#111;border:1px solid var(--line);border-radius:var(--radius);padding:18px;font-size:14px}
+.invdoc .muted{color:#666}
+@media(max-width:520px){.invdoc{padding:12px}.invtable td,.invtable th{font-size:11px;padding:5px 2px}.invtable td:nth-child(3){min-width:90px}}
+.invhead{display:flex;justify-content:space-between;gap:12px;border-bottom:3px solid #1f4d33;padding-bottom:12px}
+.invco{font-size:20px;font-weight:800;color:#1f4d33}
+.invtitle{font-size:22px;font-weight:800;letter-spacing:2px;color:#1f4d33}
+.invbill{margin:14px 0}
+.invtable th{color:#555;border-bottom:2px solid #1f4d33}.invtable td,.invtable th{border-color:#ddd;font-size:12.5px}
+.invtot{width:auto;margin:12px 0 0 auto;min-width:220px}.invtot td{border-color:#ddd}
+.invtot .grand td{font-weight:800;font-size:16px;border-top:2px solid #1f4d33;color:#1f4d33}
+@media print{
+  header,nav,.noprint,.toast,#installBar{display:none!important}
+  body,html{background:#fff!important}
+  main{padding:0!important;max-width:none}
+  .invdoc{border:0;padding:0;font-size:12px}
+  @page{margin:0.5in}
+}
 </style>
 </head>
 <body>
@@ -158,17 +175,13 @@ async function boot(){
 }
 async function loadMember(){
   if(!S.user){ S.member=null; return renderAuth(); }
-  const { data } = await sb.from("hh_members").select("*").eq("user_id",S.user.id).maybeSingle();
-  S.member=data;
-  if(!S.member){
-    const pending = localStorage.getItem("hh-pending-name");
-    if(pending){
-      await sb.from("hh_members").insert({ user_id:S.user.id, display_name:pending });
-      localStorage.removeItem("hh-pending-name");
-      return loadMember();
-    }
-    return renderJoin();
+  let { data } = await sb.from("hh_members").select("*").eq("user_id",S.user.id).maybeSingle();
+  if(!data && S.user.phone){
+    await sb.rpc("hh_claim_invite");
+    ({ data } = await sb.from("hh_members").select("*").eq("user_id",S.user.id).maybeSingle());
   }
+  S.member=data;
+  if(!S.member) return renderNotListed();
   if(!S.member.approved) return renderPending();
   const t = await sb.from("hh_trucks").select("*").eq("active",true).order("id");
   S.trucks=t.data||[];
@@ -179,65 +192,103 @@ async function loadMember(){
 function setHeader(){
   const w=document.getElementById("who"); w.replaceChildren();
   if(S.user){
-    w.append(S.member?.display_name || S.user.email, h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab="today"; }},"Sign out"));
+    w.append(S.member?.display_name || S.user.email || fmtPhone(S.user.phone), h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab="today"; }},"Sign out"));
   }
 }
-function renderAuth(mode="in"){
+function toE164(v){
+  const d=String(v||"").replace(/\D/g,"");
+  if(d.length===10) return "+1"+d;
+  if(d.length===11&&d.startsWith("1")) return "+"+d;
+  return null;
+}
+function fmtPhone(p){
+  const d=String(p||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:(p||"");
+}
+function renderAuth(mode="phone"){
   document.getElementById("nav").classList.add("hide"); setHeader();
   const msg=h("div");
-  const name=h("input",{placeholder:"Your name (e.g. Jackie Williams)",autocomplete:"name"});
-  const email=h("input",{type:"email",placeholder:"Email",autocomplete:"email",autocapitalize:"off"});
-  const pw=h("input",{type:"password",placeholder:"Password (6+ characters)",autocomplete:mode==="in"?"current-password":"new-password"});
-  const submit=async(e)=>{
-    e.preventDefault(); msg.replaceChildren(); btn.disabled=true;
+  const fail=err=>{ msg.replaceChildren(h("div",{class:"err"},err?.message||String(err))); };
+  if(mode==="office"){
+    const email=h("input",{type:"email",placeholder:"Email",autocomplete:"email",autocapitalize:"off"});
+    const pw=h("input",{type:"password",placeholder:"Password",autocomplete:"current-password"});
+    const btn=h("button",{class:"btn",type:"submit"},"Sign in");
+    $app().replaceChildren(h("div",{class:"card"},
+      h("h2",{},"Office login"),
+      h("form",{onsubmit:async e=>{ e.preventDefault(); msg.replaceChildren(); btn.disabled=true;
+          const { error } = await sb.auth.signInWithPassword({ email:email.value.trim(), password:pw.value });
+          btn.disabled=false; if(error) fail(error); }},
+        h("label",{},"Email"),email,h("label",{},"Password"),pw,btn,msg),
+      h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.href.split("#")[0]}); toast("Password reset email sent"); }},"Forgot password"),
+      h("button",{class:"btn alt",onclick:()=>renderAuth("phone")},"← Driver login")));
+    return;
+  }
+  // driver: phone + text code
+  const phone=h("input",{type:"tel",inputmode:"tel",placeholder:"(870) 555-1234",autocomplete:"tel-national"});
+  const code=h("input",{type:"text",inputmode:"numeric",autocomplete:"one-time-code",placeholder:"6-digit code",maxlength:"8",style:"font-size:22px;letter-spacing:4px;text-align:center"});
+  const step2=h("div",{class:"hide"});
+  const sendBtn=h("button",{class:"btn",type:"submit"},"Text me a code");
+  let e164=null;
+  const send=async e=>{
+    e?.preventDefault(); msg.replaceChildren();
+    e164=toE164(phone.value); if(!e164) return fail("Enter a 10-digit phone number");
+    sendBtn.disabled=true; sendBtn.textContent="Sending…";
     try{
-      if(mode==="in"){
-        const { error } = await sb.auth.signInWithPassword({ email:email.value.trim(), password:pw.value });
-        if(error) throw error;
-      }else{
-        if(!name.value.trim()) throw new Error("Enter your name");
-        localStorage.setItem("hh-pending-name", name.value.trim());
-        const uname=(email.value.split("@")[0]||"driver").replace(/[^a-z0-9]/gi,"").toLowerCase().slice(0,16)+Math.floor(1000+Math.random()*9000);
-        const { data, error } = await sb.auth.signUp({ email:email.value.trim(), password:pw.value, options:{ data:{ username:uname, full_name:name.value.trim() }, emailRedirectTo: location.href.split("#")[0] } });
-        if(error) throw error;
-        if(!data.session){ msg.append(h("div",{class:"ok"},"Check your email and tap the confirm link, then come back here and sign in.")); btn.disabled=false; return; }
-      }
-    }catch(err){ msg.append(h("div",{class:"err"},err.message||String(err))); }
-    btn.disabled=false;
+      const ok=await sb.rpc("hh_phone_allowed",{p:e164});
+      if(ok.error) throw ok.error;
+      if(!ok.data) throw new Error("That number isn't set up yet. Ask the office to add you.");
+      const uname="drv"+e164.slice(-4)+Math.random().toString(36).slice(2,8);
+      const { error } = await sb.auth.signInWithOtp({ phone:e164, options:{ data:{ username:uname } } });
+      if(error) throw error;
+      step2.classList.remove("hide"); msg.replaceChildren(h("div",{class:"ok"},"Code sent to "+fmtPhone(e164)+"."));
+      setTimeout(()=>code.focus(),50);
+    }catch(err){ fail(err); }
+    sendBtn.disabled=false; sendBtn.textContent="Text me a code";
   };
-  const btn=h("button",{class:"btn",type:"submit"},mode==="in"?"Sign in":"Create account");
+  const verifyBtn=h("button",{class:"btn",type:"submit"},"Log in");
+  const verify=async e=>{
+    e.preventDefault(); msg.replaceChildren();
+    const tok=code.value.replace(/\D/g,""); if(tok.length<6) return fail("Enter the code from the text");
+    verifyBtn.disabled=true;
+    const { error } = await sb.auth.verifyOtp({ phone:e164, token:tok, type:"sms" });
+    verifyBtn.disabled=false; if(error) fail(error);
+  };
+  step2.append(h("form",{onsubmit:verify},h("label",{},"Code"),code,verifyBtn),
+    h("button",{class:"btn alt",onclick:()=>send()},"Resend code"));
   $app().replaceChildren(
     h("div",{class:"card"},
-      h("h2",{},mode==="in"?"Driver sign in":"New driver account"),
-      h("form",{onsubmit:submit}, mode==="up"?[h("label",{},"Name"),name]:null, h("label",{},"Email"),email, h("label",{},"Password"),pw, btn, msg),
-      h("button",{class:"btn alt",onclick:()=>renderAuth(mode==="in"?"up":"in")}, mode==="in"?"New driver? Create an account":"Have an account? Sign in"),
-      mode==="in"?h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.href.split("#")[0]}); toast("Password reset email sent"); }},"Forgot password"):null
-    ),
-    h("p",{class:"muted center"},"Tip: in Safari tap Share → Add to Home Screen to use this like an app.")
-  );
+      h("h2",{},"Driver login"),
+      h("form",{onsubmit:send},h("label",{},"Cell phone"),phone,sendBtn),
+      step2, msg),
+    h("button",{class:"btn alt",onclick:()=>renderAuth("office")},"Office login"),
+    h("p",{class:"muted center"},"Add to your home screen to use it like an app."));
 }
-function renderJoin(){
+function renderNotListed(){
   setHeader(); document.getElementById("nav").classList.add("hide");
-  const name=h("input",{placeholder:"Your name"});
-  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"Join H&H Agri"),h("label",{},"Your name"),name,
-    h("button",{class:"btn",onclick:async()=>{ if(!name.value.trim()) return; const {error}=await sb.from("hh_members").insert({user_id:S.user.id,display_name:name.value.trim()}); if(error) return toast(error.message); loadMember(); }},"Request access")));
+  $app().replaceChildren(h("div",{class:"card center"},h("h2",{},"Not set up yet"),
+    h("p",{class:"muted"},"This login isn't on the H&H Agri driver list. Ask the office to add your cell number."),
+    h("button",{class:"btn alt",onclick:async()=>{ await sb.auth.signOut(); }},"Back")));
 }
 function renderPending(){
   setHeader(); document.getElementById("nav").classList.add("hide");
   $app().replaceChildren(h("div",{class:"card center"},h("div",{class:"big"},"⏳"),h("h2",{},"Waiting for approval"),
-    h("p",{class:"muted"},"Your account is set up. The office needs to approve you before you can log days."),
+    h("p",{class:"muted"},"The office needs to approve you before you can log days."),
     h("button",{class:"btn alt",onclick:loadMember},"Check again")));
 }
-
 /* ---------- shell ---------- */
 function renderShell(){
   setHeader();
   const nav=document.getElementById("nav"); nav.classList.remove("hide");
   const tabs=[["today","📋","Today"],["history","🗓️","My days"]];
-  if(S.member.role==="admin") tabs.push(["office","🏢","Office"]);
+  if(S.member.role==="admin"){ tabs.push(["office","🏢","Office"]); tabs.push(["invoices","💵","Invoices"]); }
   nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>go(k)},h("span",{},i),l)));
 }
-function go(tab){ S.tab=tab; renderShell(); if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else loadOffice(); window.scrollTo(0,0); }
+function go(tab){
+  if((tab==="office"||tab==="invoices") && S.member?.role!=="admin") tab="today";
+  S.tab=tab; renderShell();
+  if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else if(tab==="invoices") loadInvoices(); else loadOffice();
+  window.scrollTo(0,0);
+}
 
 /* ---------- today ---------- */
 async function loadToday(){
@@ -416,7 +467,8 @@ function weekStart(d){ const [y,m,dd]=d.split("-").map(Number); const dt=new Dat
 function addDays(d,n){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd+n); return dt.toLocaleDateString("en-CA"); }
 async function loadOffice(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
-  const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[];
+  const [m,inv]=await Promise.all([sb.from("hh_members").select("*").order("display_name"), sb.from("hh_driver_invites").select("*").order("display_name")]);
+  S.members=m.data||[]; S.invites=inv.data||[];
   const ws=weekStart(S.adminDate), we=addDays(ws,6);
   const [sh,up]=await Promise.all([
     sb.from("hh_shifts").select("*").gte("work_date",ws).lte("work_date",we).order("work_date",{ascending:false}),
@@ -450,7 +502,10 @@ function renderOffice(){
     ),
     h("div",{class:"card"},h("h2",{},"Driver days"),
       O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week.")),
-    h("div",{class:"card"},h("h2",{},"Team"),S.members.filter(m=>m.approved).map(m=>teamRow(m)))
+    h("div",{class:"card"},h("h2",{},"Drivers"),
+      S.members.filter(m=>m.approved).map(m=>teamRow(m)),
+      (S.invites||[]).map(i=>inviteRow(i)),
+      addDriverForm())
   );
 }
 function approveRow(p){
@@ -463,7 +518,29 @@ function approveRow(p){
 function teamRow(m){
   const truck=h("select",{onchange:async e=>{ await sb.from("hh_members").update({default_truck:e.target.value||null}).eq("user_id",m.user_id); toast("Saved"); }},
     h("option",{value:""},"No default truck"),S.trucks.map(t=>h("option",{value:t.id,selected:m.default_truck===t.id},t.label||t.id)));
-  return h("div",{class:"item"},h("div",{class:"body"},h("div",{class:"t"},m.display_name+(m.role==="admin"?" (office)":"")),m.role!=="admin"?truck:null));
+  return h("div",{class:"item"},h("div",{class:"body"},
+    h("div",{class:"t"},m.display_name+(m.role==="admin"?" (office)":"")),
+    m.phone?h("div",{class:"muted"},fmtPhone(m.phone)):null,
+    m.role!=="admin"?[truck,h("div",{style:"margin-top:6px"},h("button",{class:"btn alt small",onclick:async()=>{
+      if(!confirm("Remove "+m.display_name+"? They won't be able to log in. Their past days stay on file.")) return;
+      const {error}=await sb.from("hh_members").update({approved:false}).eq("user_id",m.user_id); if(error) return toast(error.message); loadOffice(); }},"Remove access"))]:null));
+}
+function inviteRow(i){
+  return h("div",{class:"item"},h("div",{class:"body"},
+    h("div",{class:"t"},i.display_name+" ",h("span",{class:"pill amber"},"not logged in yet")),
+    h("div",{class:"muted"},fmtPhone(i.phone)+(i.default_truck?" · "+i.default_truck:"")),
+    h("div",{style:"margin-top:6px"},h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Remove "+i.display_name+"?")) return; await sb.from("hh_driver_invites").delete().eq("phone",i.phone); loadOffice(); }},"Remove"))));
+}
+function addDriverForm(){
+  const name=h("input",{placeholder:"Driver name"});
+  const phone=h("input",{type:"tel",inputmode:"tel",placeholder:"Cell phone"});
+  const truck=h("select",{},h("option",{value:""},"Default truck"),S.trucks.map(t=>h("option",{value:t.id},t.label||t.id)));
+  return h("div",{style:"border-top:1px solid var(--line);margin-top:8px;padding-top:6px"},
+    h("h3",{},"Add a driver"),name,h("div",{class:"row",style:"margin-top:8px"},phone,truck),
+    h("button",{class:"btn",onclick:async()=>{
+      const p=toE164(phone.value); if(!name.value.trim()) return toast("Enter a name"); if(!p) return toast("Enter a 10-digit cell number");
+      const {error}=await sb.from("hh_driver_invites").upsert({phone:p,display_name:name.value.trim(),default_truck:truck.value||null});
+      if(error) return toast(error.message); toast(name.value.trim()+" added – they can log in with their phone now"); loadOffice(); }},"Add driver"));
 }
 function officeDay(s){
   const ups=S.office.uploads.filter(u=>u.shift_id===s.id);
@@ -501,6 +578,287 @@ function exportExpenses(){
   download(`HH-Agri-receipts-${S.office.ws}.csv`, rows);
 }
 
+/* ---------- invoices (owner only) ---------- */
+const INV={ view:"list" };
+function norm(s){ return String(s||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim(); }
+const STOP=new Set(["to","the","and","of","llc","inc","co","farm","solar","job","excavating","transportation","solutions","agri"]);
+function keyWords(s){ return norm(s).split(" ").filter(w=>w.length>2&&!STOP.has(w)); }
+function custMatch(loadCust, cust){ const a=norm(loadCust), w=norm(cust).split(" ")[0]; return !!w && a.includes(w); }
+function jobMatch(l, job){ if(!job) return true; const hay=norm([l.job,l.destination,l.origin,l.material].join(" ")); const ws=keyWords(job); return ws.some(w=>hay.includes(w)); }
+function qtyFor(l, unit){
+  const u=norm(l.unit), q=Number(l.quantity), lbs=Number(l.net_lbs);
+  const has=x=>x!=null&&!isNaN(x)&&x!==0;
+  if(unit==="load") return 1;
+  if(unit==="ton"){ if(u.includes("ton")&&has(q)) return q; if(has(lbs)) return lbs/2000; if(u.includes("cwt")&&has(q)) return q/20; }
+  if(unit==="cwt"){ if(u.includes("cwt")&&has(q)) return q; if(has(lbs)) return lbs/100; if(u.includes("ton")&&has(q)) return q*20; }
+  if(unit==="cu yd"){ if((u.includes("yd")||u.includes("yard"))&&has(q)) return q; }
+  if(unit==="bushel"){ if(u.includes("bu")&&has(q)) return q; }
+  return has(q)?q:0;
+}
+const r2=v=>Math.round((Number(v)||0)*100)/100;
+async function getSetting(k,d){ const {data}=await sb.from("hh_settings").select("value").eq("key",k).maybeSingle(); return data?data.value:d; }
+async function setSetting(k,v){ return sb.from("hh_settings").upsert({key:k,value:v}); }
+
+async function loadInvoices(){
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  const [iv,rt,co]=await Promise.all([
+    sb.from("hh_invoices").select("*").order("created_at",{ascending:false}).limit(200),
+    sb.from("hh_rates").select("*").eq("active",true).order("customer"),
+    getSetting("company",{name:"H&H Agri LLC"})]);
+  INV.invoices=iv.data||[]; INV.rates=rt.data||[]; INV.company=co;
+  if(INV.view==="list") renderInvoiceList();
+  else if(INV.view==="rates") renderRates();
+  else if(INV.view==="settings") renderInvSettings();
+}
+function invStatusPill(s){ return h("span",{class:"pill"+(s==="draft"?" amber":s==="void"?" red":"")},s); }
+function renderInvoiceList(){
+  INV.view="list";
+  const open=INV.invoices.filter(i=>i.status==="sent").reduce((a,i)=>a+Number(i.total||0),0);
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("button",{class:"btn",onclick:()=>openBuilder()},"＋ New invoice"),
+      h("div",{class:"row",style:"margin-top:8px"},
+        h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>{INV.view="rates";renderRates();}},"Rates"),
+        h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>{INV.view="settings";renderInvSettings();}},"Company info"))),
+    h("div",{class:"card"},
+      h("h2",{},"Invoices"),
+      open?h("div",{class:"muted"},"Sent, not yet paid: "+money(open)):null,
+      INV.invoices.length?INV.invoices.map(i=>h("div",{class:"dayrow",onclick:()=>showInvoice(i)},
+        h("div",{},h("div",{class:"t"},"#"+i.invoice_number+" · "+i.customer),h("div",{class:"muted"},[i.job, fmtDate(i.invoice_date)].filter(Boolean).join(" · "))),
+        h("div",{style:"text-align:right"},h("div",{class:"t"},money(i.total)),invStatusPill(i.status)))):h("p",{class:"muted"},"No invoices yet.")));
+}
+
+/* builder */
+async function openBuilder(existing){
+  const today=todayStr();
+  const B=INV.B={
+    id:existing?.id||null,
+    number:existing?.invoice_number||null,
+    customer:existing?.customer||"",
+    job:existing?.job||"",
+    rateId:null,
+    from:existing?.period_start||weekStart(today),
+    to:existing?.period_end||addDays(weekStart(today),6),
+    date:existing?.invoice_date||today,
+    terms:INV.company?.terms||"Net 15",
+    lines:existing?JSON.parse(JSON.stringify(existing.lines||[])):[],
+    surchargePct:existing&&Number(existing.subtotal)?r2(Number(existing.surcharge)/Number(existing.subtotal)*100):0,
+    adjustments:Number(existing?.adjustments)||0,
+    notes:existing?.notes||"",
+    candidates:null
+  };
+  const r=INV.rates.find(r=>r.customer===B.customer&&(r.job||"")===(B.job||""));
+  if(r) B.rateId=r.id;
+  renderBuilder();
+}
+function curRate(){ return INV.rates.find(r=>r.id===INV.B.rateId)||null; }
+async function pullLoads(){
+  const B=INV.B; if(!B.customer) return toast("Pick a customer first");
+  const [sh,iv]=await Promise.all([
+    sb.from("hh_shifts").select("id,user_id,work_date,truck,haul_log").gte("work_date",B.from).lte("work_date",B.to).order("work_date"),
+    sb.from("hh_invoices").select("id,invoice_number,lines,status").neq("status","void")]);
+  const billed={};
+  for(const i of iv.data||[]) if(i.id!==B.id) for(const l of i.lines||[]) if(l.key) billed[l.key]=i.invoice_number;
+  const inThis=new Set(B.lines.map(l=>l.key).filter(Boolean));
+  const rate=curRate();
+  const out=[];
+  for(const s of sh.data||[]) for(const l of (s.haul_log?.loads||[])){
+    if(!custMatch(l.customer,B.customer)) continue;
+    const key=s.id+":"+(l.n??l.ticket_number);
+    if(inThis.has(key)) continue;
+    const unit=rate?.unit||"ton";
+    out.push({ key, billedOn:billed[key]||null, pick:!billed[key]&&jobMatch(l,B.job),
+      date:s.work_date, ticket:l.ticket_number||"", driver:memberName(s.user_id), truck:s.truck||"",
+      description:[l.material,(l.origin||l.destination)?(l.origin||"?")+" → "+(l.destination||"?"):null,l.job].filter(Boolean).join(" · "),
+      qty:r2(qtyFor(l,unit)*1000)/1000, unit, rate:rate?Number(rate.rate):0 });
+  }
+  B.candidates=out;
+  renderBuilder();
+  if(!out.length) toast("No logged loads for "+B.customer+" in those dates");
+}
+function addPicked(){
+  const B=INV.B;
+  for(const c of B.candidates||[]) if(c.pick){ const {pick,billedOn,...line}=c; line.amount=r2(line.qty*line.rate); B.lines.push(line); }
+  B.candidates=null; renderBuilder();
+}
+function totals(B){
+  const sub=r2(B.lines.reduce((a,l)=>a+r2(Number(l.qty)*Number(l.rate)),0));
+  const sur=r2(sub*(Number(B.surchargePct)||0)/100);
+  return { sub, sur, total:r2(sub+sur+(Number(B.adjustments)||0)) };
+}
+function renderBuilder(){
+  const B=INV.B; INV.view="builder";
+  const customers=[...new Set(INV.rates.map(r=>r.customer))];
+  const custSel=h("select",{onchange:e=>{ B.customer=e.target.value; B.job=""; B.rateId=null; B.candidates=null;
+      const only=INV.rates.filter(r=>r.customer===B.customer); if(only.length===1){ B.rateId=only[0].id; B.job=only[0].job||""; B.surchargePct=Number(only[0].fuel_surcharge_pct)||0; } renderBuilder(); }},
+    h("option",{value:""},"Customer…"),customers.map(c=>h("option",{value:c,selected:B.customer===c},c)),
+    B.customer&&!customers.includes(B.customer)?h("option",{value:B.customer,selected:true},B.customer):null);
+  const jobs=INV.rates.filter(r=>r.customer===B.customer);
+  const jobSel=h("select",{onchange:e=>{ const r=INV.rates.find(r=>r.id===e.target.value); B.rateId=r?.id||null; B.job=r?.job||""; B.surchargePct=Number(r?.fuel_surcharge_pct)||0; B.candidates=null; renderBuilder(); }},
+    h("option",{value:""},"All jobs / pick rate…"),jobs.map(r=>h("option",{value:r.id,selected:B.rateId===r.id},(r.job||"(any job)")+" – $"+r.rate+"/"+r.unit+(Number(r.fuel_surcharge_pct)?" +"+r.fuel_surcharge_pct+"% fuel":""))));
+  const inp=(k,type="date")=>h("input",{type,value:B[k]??"",onchange:e=>{ B[k]=e.target.value; }});
+  const T=totals(B);
+
+  const candBox = B.candidates? h("div",{class:"card"},
+      h("h2",{},"Loads found ("+B.candidates.length+")"),
+      B.candidates.length? h("div",{},B.candidates.map(c=>h("label",{class:"item",style:"cursor:pointer;margin:0;color:var(--ink);font-weight:400"},
+        h("input",{type:"checkbox",style:"width:22px;height:22px;flex:none",checked:c.pick,onchange:e=>{c.pick=e.target.checked;}}),
+        h("div",{class:"body"},h("div",{class:"t"},fmtDate(c.date)+(c.ticket?" · #"+c.ticket:"")+" · "+num(c.qty,3)+" "+c.unit),
+          h("div",{class:"muted"},[c.driver,c.truck,c.description].filter(Boolean).join(" · ")),
+          c.billedOn?h("div",{class:"flag"},"Already on invoice #"+c.billedOn):null))),
+        h("button",{class:"btn",onclick:addPicked},"Add checked loads")):null,
+      h("button",{class:"btn alt",onclick:()=>{B.candidates=null;renderBuilder();}},"Cancel")) : null;
+
+  const lineRows=B.lines.map((l,i)=>h("div",{class:"item"},h("div",{class:"body"},
+    h("div",{class:"t"},[l.date&&fmtDate(l.date), l.ticket&&"#"+l.ticket].filter(Boolean).join(" · ")||"Line "+(i+1)),
+    h("input",{value:l.description||"",placeholder:"Description",onchange:e=>{l.description=e.target.value;}}),
+    h("div",{class:"row",style:"margin-top:6px"},
+      h("input",{type:"number",step:"any",inputmode:"decimal",value:l.qty,onchange:e=>{l.qty=Number(e.target.value);renderBuilder();}}),
+      h("select",{onchange:e=>{l.unit=e.target.value;}},["ton","cwt","cu yd","load","bushel","hour"].map(u=>h("option",{value:u,selected:l.unit===u},u))),
+      h("input",{type:"number",step:"any",inputmode:"decimal",value:l.rate,onchange:e=>{l.rate=Number(e.target.value);renderBuilder();}})),
+    h("div",{style:"display:flex;justify-content:space-between;align-items:center;margin-top:6px"},
+      h("b",{},money(r2(l.qty*l.rate))),
+      h("button",{class:"btn alt small",onclick:()=>{B.lines.splice(i,1);renderBuilder();}},"Remove")))));
+
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("h2",{},B.id?"Edit invoice #"+B.number:"New invoice"),
+      h("label",{},"Bill to"),custSel,
+      h("button",{class:"btn alt small",style:"margin-top:6px",onclick:()=>{ const c=prompt("Customer name"); if(c){ B.customer=c.trim(); B.rateId=null; B.job=""; renderBuilder(); } }},"Other customer…"),
+      B.customer?[h("label",{},"Job / rate"),jobSel]:null,
+      h("div",{class:"row"},h("div",{},h("label",{},"Loads from"),inp("from")),h("div",{},h("label",{},"to"),inp("to"))),
+      h("button",{class:"btn",onclick:pullLoads},"Find logged loads")),
+    candBox,
+    h("div",{class:"card"},
+      h("h2",{},"Lines ("+B.lines.length+")"),
+      B.lines.length?h("div",{class:"muted"},"Qty · unit · rate"):h("p",{class:"muted"},"Find logged loads above, or add a line by hand."),
+      lineRows,
+      h("button",{class:"btn alt",onclick:()=>{ const r=curRate(); B.lines.push({description:"",qty:1,unit:r?.unit||"load",rate:r?Number(r.rate):0}); renderBuilder(); }},"＋ Add line by hand")),
+    h("div",{class:"card"},
+      h("div",{class:"row"},h("div",{},h("label",{},"Invoice date"),inp("date")),h("div",{},h("label",{},"Terms"),inp("terms","text"))),
+      h("div",{class:"row"},
+        h("div",{},h("label",{},"Fuel surcharge %"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.surchargePct,onchange:e=>{B.surchargePct=Number(e.target.value)||0;renderBuilder();}})),
+        h("div",{},h("label",{},"Adjustment $"),h("input",{type:"number",step:"any",inputmode:"decimal",value:B.adjustments,onchange:e=>{B.adjustments=Number(e.target.value)||0;renderBuilder();}}))),
+      h("label",{},"Notes on invoice"),h("textarea",{value:B.notes,onchange:e=>{B.notes=e.target.value;}}),
+      h("table",{style:"margin-top:10px"},h("tbody",{},
+        h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(T.sub))),
+        T.sur?h("tr",{},h("td",{},"Fuel surcharge ("+B.surchargePct+"%)"),h("td",{class:"n"},money(T.sur))):null,
+        B.adjustments?h("tr",{},h("td",{},"Adjustment"),h("td",{class:"n"},money(B.adjustments))):null,
+        h("tr",{},h("td",{},h("b",{},"Total")),h("td",{class:"n"},h("b",{},money(T.total)))))),
+      h("button",{class:"btn",onclick:saveInvoice},B.id?"Save changes":"Create invoice"),
+      h("button",{class:"btn alt",onclick:()=>{INV.view="list";loadInvoices();}},"Cancel")));
+}
+function dueFrom(date, terms){ const m=/net\s*(\d+)/i.exec(terms||""); return m?addDays(date,Number(m[1])):null; }
+async function saveInvoice(){
+  const B=INV.B; if(!B.customer) return toast("Pick a customer"); if(!B.lines.length) return toast("Add at least one line");
+  const T=totals(B);
+  const lines=B.lines.map(l=>({...l,amount:r2(Number(l.qty)*Number(l.rate))}));
+  const row={ customer:B.customer, job:B.job||null, invoice_date:B.date, due_date:dueFrom(B.date,B.terms), period_start:B.from, period_end:B.to,
+    lines, subtotal:T.sub, surcharge:T.sur, adjustments:Number(B.adjustments)||0, total:T.total, notes:B.notes||null, updated_at:new Date().toISOString() };
+  if(INV.company && B.terms!==INV.company.terms){ /* per-invoice terms kept in notes header */ row.notes=row.notes; }
+  let res;
+  if(B.id) res=await sb.from("hh_invoices").update(row).eq("id",B.id).select().single();
+  else{
+    let next=Number(await getSetting("next_invoice_number",1001))||1001;
+    for(let tries=0;tries<5;tries++){
+      res=await sb.from("hh_invoices").insert({...row,invoice_number:String(next)}).select().single();
+      if(!res.error) break;
+      if(!/duplicate|unique/i.test(res.error.message)) break;
+      next++;
+    }
+    if(!res.error) await setSetting("next_invoice_number",next+1);
+  }
+  if(res.error) return toast(res.error.message);
+  toast("Invoice #"+res.data.invoice_number+" saved");
+  showInvoice(res.data, B.terms);
+}
+
+/* invoice document */
+function showInvoice(inv, terms){
+  INV.view="doc"; const C=INV.company||{};
+  const doc=h("div",{class:"invdoc"},
+    h("div",{class:"invhead"},
+      h("div",{},h("div",{class:"invco"},C.name||"H&H Agri LLC"),
+        C.address?h("div",{style:"white-space:pre-line"},C.address):null,
+        [C.phone&&fmtPhone(C.phone)||C.phone,C.email].filter(Boolean).length?h("div",{},[C.phone,C.email].filter(Boolean).join(" · ")):null),
+      h("div",{style:"text-align:right"},h("div",{class:"invtitle"},"INVOICE"),
+        h("div",{},"No. "+inv.invoice_number),h("div",{},"Date: "+fmtLong(inv.invoice_date)),
+        inv.due_date?h("div",{},"Due: "+fmtLong(inv.due_date)):null)),
+    h("div",{class:"invbill"},h("div",{class:"muted"},"BILL TO"),h("div",{class:"t"},inv.customer),
+      inv.job?h("div",{},"Job: "+inv.job):null,
+      inv.period_start?h("div",{class:"muted"},"Hauling "+fmtLong(inv.period_start)+" – "+fmtLong(inv.period_end)):null),
+    h("table",{class:"invtable"},
+      h("thead",{},h("tr",{},h("th",{},"Date"),h("th",{},"Ticket"),h("th",{},"Description"),h("th",{class:"n"},"Qty"),h("th",{class:"n"},"Rate"),h("th",{class:"n"},"Amount"))),
+      h("tbody",{},(inv.lines||[]).map(l=>h("tr",{},
+        h("td",{},l.date?shortDate(l.date):""),h("td",{},l.ticket||""),
+        h("td",{},[l.description,[l.truck,l.driver].filter(Boolean).join(" / ")].filter(Boolean).join(" — ")),
+        h("td",{class:"n"},num(l.qty,3)+" "+(l.unit||"")),h("td",{class:"n"},money(l.rate)),h("td",{class:"n"},money(l.amount??r2(l.qty*l.rate))))))),
+    h("table",{class:"invtot"},h("tbody",{},
+      h("tr",{},h("td",{},"Subtotal"),h("td",{class:"n"},money(inv.subtotal))),
+      Number(inv.surcharge)?h("tr",{},h("td",{},"Fuel surcharge"),h("td",{class:"n"},money(inv.surcharge))):null,
+      Number(inv.adjustments)?h("tr",{},h("td",{},"Adjustment"),h("td",{class:"n"},money(inv.adjustments))):null,
+      h("tr",{class:"grand"},h("td",{},"Total due"),h("td",{class:"n"},money(inv.total))))),
+    inv.notes?h("p",{style:"white-space:pre-line"},inv.notes):null,
+    h("p",{class:"muted"},[terms||C.terms?("Terms: "+(terms||C.terms)):null, C.remit_note].filter(Boolean).join(" · ")));
+  const setStatus=async st=>{ const {data,error}=await sb.from("hh_invoices").update({status:st,updated_at:new Date().toISOString()}).eq("id",inv.id).select().single(); if(error) return toast(error.message); Object.assign(inv,data); toast("Marked "+st); showInvoice(inv,terms); };
+  $app().replaceChildren(
+    h("div",{class:"card noprint"},
+      h("div",{style:"display:flex;justify-content:space-between;align-items:center"},h("b",{},"#"+inv.invoice_number+" · "+money(inv.total)),invStatusPill(inv.status)),
+      h("button",{class:"btn",onclick:()=>{ try{ window.print(); }catch(e){ toast("Use your browser's Share → Print"); } }},"🖨 Print / Save as PDF"),
+      h("div",{class:"row",style:"margin-top:8px"},
+        inv.status!=="sent"&&inv.status!=="paid"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>setStatus("sent")},"Mark sent"):null,
+        inv.status!=="paid"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>setStatus("paid")},"Mark paid"):null),
+      h("div",{class:"row",style:"margin-top:8px"},
+        inv.status==="draft"||inv.status==="sent"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>openBuilder(inv)},"Edit"):null,
+        inv.status!=="void"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>{ if(confirm("Void invoice #"+inv.invoice_number+"? Its loads become billable again.")) setStatus("void"); }},"Void"):null),
+      h("button",{class:"btn alt",onclick:()=>{INV.view="list";loadInvoices();}},"← All invoices")),
+    doc);
+  window.scrollTo(0,0);
+}
+function fmtLong(d){ if(!d) return ""; const [y,m,dd]=d.split("-").map(Number); return new Date(y,m-1,dd).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}); }
+function shortDate(d){ const [y,m,dd]=d.split("-").map(Number); return m+"/"+dd; }
+
+/* rates */
+function renderRates(){
+  INV.view="rates";
+  const form=(r={})=>{
+    const c=h("input",{placeholder:"Customer",value:r.customer||""}), j=h("input",{placeholder:"Job (optional)",value:r.job||""});
+    const u=h("select",{},["ton","cwt","cu yd","load","bushel","hour"].map(x=>h("option",{value:x,selected:(r.unit||"ton")===x},"per "+x)));
+    const rt=h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Rate $",value:r.rate??""});
+    const fs=h("input",{type:"number",step:"any",inputmode:"decimal",placeholder:"Fuel %",value:r.fuel_surcharge_pct??""});
+    const nt=h("input",{placeholder:"Notes",value:r.notes||""});
+    return h("div",{class:"item"},h("div",{class:"body"},c,h("div",{style:"height:6px"}),j,
+      h("div",{class:"row",style:"margin-top:6px"},rt,u,fs),h("div",{style:"height:6px"}),nt,
+      h("div",{style:"display:flex;gap:6px;margin-top:6px"},
+        h("button",{class:"btn small",onclick:async()=>{
+          if(!c.value.trim()||rt.value==="") return toast("Customer and rate are required");
+          const row={customer:c.value.trim(),job:j.value.trim()||null,unit:u.value,rate:Number(rt.value),fuel_surcharge_pct:Number(fs.value)||0,notes:nt.value.trim()||null};
+          const res=r.id?await sb.from("hh_rates").update(row).eq("id",r.id):await sb.from("hh_rates").insert(row);
+          if(res.error) return toast(res.error.message); toast("Saved"); loadInvoices(); }},"Save"),
+        r.id?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Delete this rate?")) return; await sb.from("hh_rates").update({active:false}).eq("id",r.id); loadInvoices(); }},"Delete"):null)));
+  };
+  $app().replaceChildren(
+    h("div",{class:"card"},h("h2",{},"Customer rates"),h("p",{class:"muted"},"Used to price loads when you build an invoice. Fuel % is added on top of the subtotal."),
+      INV.rates.map(r=>form(r))),
+    h("div",{class:"card"},h("h2",{},"Add a rate"),form()),
+    h("button",{class:"btn alt",onclick:()=>{INV.view="list";renderInvoiceList();}},"← Invoices"));
+}
+async function renderInvSettings(){
+  INV.view="settings"; const C=INV.company||{};
+  const next=await getSetting("next_invoice_number",1001);
+  const f={}; const field=(k,label,tag="input")=>[h("label",{},label),f[k]=h(tag,{value:C[k]||""})];
+  const nn=h("input",{type:"number",inputmode:"numeric",value:next});
+  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"Company info on invoices"),
+    field("name","Company name"),field("address","Address","textarea"),field("phone","Phone"),field("email","Email"),
+    field("terms","Payment terms (e.g. Net 15)"),field("remit_note","Footer note"),
+    h("label",{},"Next invoice number"),nn,
+    h("button",{class:"btn",onclick:async()=>{
+      const v={}; for(const k in f) v[k]=f[k].value.trim();
+      const a=await setSetting("company",v); const b=await setSetting("next_invoice_number",Number(nn.value)||1001);
+      if(a.error||b.error) return toast((a.error||b.error).message); INV.company=v; toast("Saved"); renderInvoiceList(); }},"Save"),
+    h("button",{class:"btn alt",onclick:()=>renderInvoiceList()},"Cancel")));
+}
+
 /* ---------- install as app (Android/Chrome) ---------- */
 let installEvt=null;
 if("serviceWorker" in navigator){ window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{})); }
@@ -515,7 +873,7 @@ function showInstall(){
   $app().prepend(bar);
 }
 const _replace=Element.prototype.replaceChildren;
-document.getElementById("app").replaceChildren=function(...a){ _replace.apply(this,a); setTimeout(showInstall,0); };
+document.getElementById("app").replaceChildren=function(...a){ _replace.apply(this,a.flat().filter(x=>x!=null&&x!==false)); setTimeout(showInstall,0); };
 
 boot();
 </script>
