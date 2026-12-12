@@ -115,6 +115,7 @@ const SUPABASE_URL = "https://wefsaiqskocfpqsaqkgh.supabase.co";
 const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndlZnNhaXFza29jZnBxc2Fxa2doIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MzExODUsImV4cCI6MjExMjUwNzE4NX0.0ntI1rXD2dqhFtGDgsVihVOdbC4lRcxdkln6fpRZYxM";
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hh-agri-driver" } });
 
+const AI_ON = false; // photo reading off: drivers type details in; photos are kept as proof
 const KINDS = { ticket: ["🧾","Ticket"], fuel: ["⛽","Fuel"], parts: ["🔧","Parts / repair"], other: ["📎","Other"] };
 const MODE = (window.HH_MODE==="office")?"office":"driver";
 const HOME = MODE==="office"?"office":"today";
@@ -391,7 +392,7 @@ function renderToday(){
     h("div",{class:"card"},
       h("h2",{},"Add photos"),
       h("div",{class:"grid4"},final?upTiles.filter((_,i)=>Object.keys(KINDS)[i]!=="ticket"):upTiles),
-      h("p",{class:"muted"},final?"Ticket photos are closed for this day. You can still add fuel, parts and other receipts.":"Take a clear, flat photo. The app reads each one automatically."),
+      h("p",{class:"muted"},final?"Ticket photos are closed for this day. You can still add fuel, parts and other receipts.":"Snap each ticket and receipt so the office has a copy, then type the numbers in below."),
       h("h3",{},"Today's photos ("+S.uploads.length+")"), list
     ),
     S.shift? manualCard(S.shift, renderToday, {lockLoads:final, approved}) : h("div",{class:"card"},h("h2",{},"Type in a load"),h("p",{class:"muted"},"Ticket won't scan? Add it by hand."),
@@ -422,7 +423,8 @@ function uploadItem(u){
   const [icon,label]=KINDS[u.kind]||KINDS.other;
   const ex=u.extracted||{};
   let line="";
-  if(u.status==="new") line="Reading…";
+  if(u.status==="saved") line = u.kind==="ticket" ? "Photo saved – load is typed in below" : "Photo saved – amount is typed in under Fuel & expenses";
+  else if(u.status==="new") line="Reading…";
   else if(u.status==="error") line=ex.error||"Couldn't read this one";
   else if(u.kind==="ticket") line=[ex.ticket_number&&("#"+ex.ticket_number), ex.customer, ex.material, ex.net_tons!=null?num(ex.net_tons)+" tons":(ex.net!=null?num(ex.net,0)+" "+(ex.weight_unit||""):(ex.cu_yds!=null?num(ex.cu_yds)+" yds":null))].filter(Boolean).join(" · ");
   else if(u.kind==="fuel") line=[ex.vendor, ex.gallons!=null&&num(ex.gallons)+" gal", ex.fuel_type, money(ex.total)].filter(Boolean).join(" · ");
@@ -434,11 +436,11 @@ function uploadItem(u){
     url&&!u.storage_path.endsWith(".pdf")?h("img",{src:url,alt:"",onclick:()=>lightbox(url)}):h("div",{style:"width:64px;height:64px;border-radius:8px;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:26px;flex:none"},icon),
     h("div",{class:"body"},
       h("div",{class:"t"},icon+" "+label+" ",
-        u.status==="new"?h("span",{class:"pill amber"},"reading"):u.status==="error"?h("span",{class:"pill red"},"check"):h("span",{class:"pill"},ex.confidence==="low"?"low confidence":"read")),
+        u.status==="saved"?h("span",{class:"pill"},"saved"):u.status==="new"?h("span",{class:"pill amber"},"reading"):u.status==="error"?h("span",{class:"pill red"},"check"):h("span",{class:"pill"},ex.confidence==="low"?"low confidence":"read")),
       h("div",{class:"muted"},line||"—"),
       u.note?h("div",{class:"muted"},"Note: "+u.note):null,
       canEdit?h("div",{style:"margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"},
-        h("button",{class:"btn alt small",onclick:()=>reread(u)},"Re-read"),
+        AI_ON?h("button",{class:"btn alt small",onclick:()=>reread(u)},"Re-read"):null,
         h("button",{class:"btn alt small",onclick:()=>addNote(u)},"Note"),
         h("button",{class:"btn alt small",onclick:()=>delUpload(u)},"Delete")):null
     ));
@@ -455,12 +457,13 @@ async function handleFiles(kind, files, input){
       const path=`${S.user.id}/${S.date}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
       const up=await sb.storage.from("hh-agri").upload(path, blob, { contentType: blob.type||"image/jpeg", upsert:false });
       if(up.error) throw up.error;
-      const { data:row, error } = await sb.from("hh_uploads").insert({ shift_id:S.shift.id, work_date:S.date, truck:S.shift.truck, kind, storage_path:path }).select().single();
+      const { data:row, error } = await sb.from("hh_uploads").insert({ shift_id:S.shift.id, work_date:S.date, truck:S.shift.truck, kind, storage_path:path, status:AI_ON?"new":"saved" }).select().single();
       if(error) throw error;
       S.uploads.push(row); await loadThumbs([row]); renderToday();
-      callAI({action:"extract",upload_id:row.id}).then(r=>{ replaceUpload(r.upload); }).catch(e=>{ replaceUpload({...row,status:"error",extracted:{error:e.message}}); });
+      if(AI_ON) callAI({action:"extract",upload_id:row.id}).then(r=>{ replaceUpload(r.upload); }).catch(e=>{ replaceUpload({...row,status:"error",extracted:{error:e.message}}); });
     }catch(e){ toast("Upload failed: "+(e.message||e)); }
   }
+  if(!AI_ON) toast(kind==="ticket"?"Photo saved – now type the load in below":"Photo saved – add the amount under Fuel & expenses below");
 }
 function replaceUpload(u){
   const i=S.uploads.findIndex(x=>x.id===u.id); if(i>=0){ S.uploads[i]=u; if(S.tab==="today") renderToday(); }
@@ -712,7 +715,10 @@ function localLog(shift, uploads, driver){
   const loads=[], flags=[];
   for(const l of shift.manual_loads||[]) loads.push({ticket_number:l.ticket_number,time:l.time,customer:l.customer,job:l.job,material:l.material,origin:l.origin,destination:l.destination,quantity:l.quantity,unit:l.unit,net_lbs:l.net_lbs,source:"typed"});
   const typedTickets=new Set(loads.map(l=>String(l.ticket_number||"").trim()).filter(Boolean));
+  const tixPhotos=uploads.filter(u=>u.kind==="ticket"&&u.status==="saved").length;
+  if(tixPhotos && tixPhotos!==(shift.manual_loads||[]).length) flags.push(`${tixPhotos} ticket photo${tixPhotos>1?"s":""} but ${(shift.manual_loads||[]).length} load${(shift.manual_loads||[]).length===1?"":"s"} typed in – check they match.`);
   for(const u of uploads.filter(u=>u.kind==="ticket")){
+    if(u.status==="saved") continue;
     if(u.status!=="read"){ flags.push("A ticket photo couldn't be read"+(u.note?" ("+u.note+")":"")+" – type that load in if it's not listed."); continue; }
     const e=u.extracted||{}; const tn=String(e.ticket_number||"").trim();
     if(tn&&typedTickets.has(tn)) continue;
@@ -725,7 +731,7 @@ function localLog(shift, uploads, driver){
   const fuel=[], expenses=[];
   for(const x of shift.manual_expenses||[]){ if(x.type==="fuel"||x.type==="def") fuel.push({vendor:x.vendor,gallons:x.gallons,total:x.amount,fuel_type:x.type==="def"?"DEF":"diesel"}); else expenses.push({vendor:x.vendor,category:(EXP_TYPES.find(t=>t[0]===x.type)||["","other"])[1].replace(/^\W+\s*/,""),total:x.amount,description:x.note}); }
   for(const u of uploads){
-    if(u.kind==="ticket") continue;
+    if(u.kind==="ticket"||u.status==="saved") continue;
     if(u.status!=="read"){ flags.push("A "+(KINDS[u.kind]?.[1]||"receipt").toLowerCase()+" photo couldn't be read – type it in if it's not listed."); continue; }
     if(u.kind==="fuel") fuel.push({vendor:u.vendor,gallons:u.gallons,total:u.amount,fuel_type:u.extracted?.fuel_type||""});
     else expenses.push({vendor:u.vendor,category:u.extracted?.category||u.kind,total:u.amount,description:u.note||""});
@@ -752,7 +758,7 @@ async function saveLocalLog(shift, extraFlag){
 async function buildFor(shift){
   const ups=await uploadsFor(shift);
   if(ups.some(u=>u.status==="new")) { toast("Still reading photos – try again in a few seconds"); return; }
-  if(!ups.length){ await saveLocalLog(shift); toast("Haul log ready"); return; }
+  if(!AI_ON || !ups.length){ await saveLocalLog(shift); toast("Haul log ready"); return; }
   try{ const r=await callAI({action:"build_log",shift_id:shift.id}); Object.assign(shift,r.shift); toast("Haul log ready"); }
   catch(e){ await saveLocalLog(shift,"Built without AI ("+e.message+") – check photo loads were typed in."); toast("Built from what you typed (AI unavailable)"); }
 }
@@ -927,7 +933,9 @@ function renderOffice(){
   const byTruck={};
   for(const s of O.shifts){ const k=s.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0}; const L=s.haul_log; byTruck[k].days++;
     if(L){ byTruck[k].loads+=Number(L.totals?.loads??L.loads?.length??0)||0; byTruck[k].tons+=Number(L.totals?.tons)||0; byTruck[k].hours+=Number(L.hours_on_duty)||0; } }
-  for(const u of O.uploads){ const k=u.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0};
+  for(const s of O.shifts) for(const x of s.manual_expenses||[]){ const k=s.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0};
+    if(x.type==="fuel"||x.type==="def"){ byTruck[k].fuel+=Number(x.amount)||0; byTruck[k].gal+=Number(x.gallons)||0; } else byTruck[k].parts+=Number(x.amount)||0; }
+  for(const u of O.uploads){ if(u.status==="saved") continue; const k=u.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0};
     if(u.kind==="fuel"){ byTruck[k].fuel+=Number(u.amount)||0; byTruck[k].gal+=Number(u.gallons)||0; } else if(u.kind!=="ticket") byTruck[k].parts+=Number(u.amount)||0; }
 
   $app().replaceChildren(
@@ -1117,7 +1125,8 @@ function exportLoads(){
 }
 function exportExpenses(){
   const rows=[["Date","Driver","Truck","Type","Vendor","Gallons","Amount","Category","Note"]];
-  for(const u of S.office.uploads.filter(u=>u.kind!=="ticket")) rows.push([u.work_date,memberName(u.user_id),u.truck,u.kind,u.vendor,u.gallons,u.amount,u.extracted?.category||u.extracted?.fuel_type||"",u.note]);
+  for(const s of S.office.shifts) for(const x of s.manual_expenses||[]) rows.push([s.work_date,memberName(s.user_id),s.truck,x.type,x.vendor,x.gallons,x.amount,"typed in",x.note]);
+  for(const u of S.office.uploads.filter(u=>u.kind!=="ticket"&&u.status!=="saved")) rows.push([u.work_date,memberName(u.user_id),u.truck,u.kind,u.vendor,u.gallons,u.amount,u.extracted?.category||u.extracted?.fuel_type||"",u.note]);
   download(`HH-Agri-receipts-${S.office.ws}.csv`, rows);
 }
 
