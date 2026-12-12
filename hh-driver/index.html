@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="H&amp;H Driver">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14281d">
+<title>H&amp;H Agri Driver Log</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{
+  --bg:#f3f1ea; --card:#ffffff; --ink:#1b1f1c; --muted:#6a706b; --line:#e2ded2;
+  --green:#1f4d33; --green2:#2f6d48; --amber:#c98a1b; --red:#b23b2e; --soft:#eef3ee;
+  --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#111412; --card:#1b201c; --ink:#eef1ec; --muted:#9aa39c; --line:#2c332e; --soft:#1f2a22; }
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:5;background:var(--green);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px}
+header .brand{font-weight:800;letter-spacing:.3px;font-size:18px}
+header .who{margin-left:auto;font-size:13px;opacity:.85;text-align:right}
+header button{background:transparent;border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:8px;padding:4px 8px;font-size:12px;margin-left:6px}
+main{padding:14px 14px calc(env(safe-area-inset-bottom) + 90px);max-width:720px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{flex:1;background:none;border:0;padding:10px 0 12px;font-size:13px;color:var(--muted);font-weight:600}
+nav button.on{color:var(--green2)}
+nav button span{display:block;font-size:20px;line-height:1.1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px;margin-bottom:12px}
+.card h2{margin:0 0 10px;font-size:16px}
+.card h3{margin:12px 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+label{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px;font-weight:600}
+input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+textarea{min-height:70px;resize:vertical}
+.row{display:flex;gap:10px}.row>*{flex:1;min-width:0}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font:inherit;font-weight:700;background:var(--green2);color:#fff;margin-top:10px}
+.btn.alt{background:var(--soft);color:var(--green2);border:1px solid var(--line)}
+.btn.warn{background:var(--amber)}
+.btn.small{display:inline-block;width:auto;padding:8px 12px;font-size:14px;margin:0}
+.btn:disabled{opacity:.5}
+.big{font-size:26px;font-weight:800}
+.muted{color:var(--muted);font-size:13px}
+.err{color:var(--red);font-size:14px;margin-top:8px}
+.ok{color:var(--green2);font-size:14px;margin-top:8px}
+.grid4{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.upbtn{position:relative;overflow:hidden;border:1px dashed var(--green2);background:var(--soft);color:var(--green2);border-radius:12px;padding:14px 8px;text-align:center;font-weight:700}
+.upbtn span{display:block;font-size:24px}
+.upbtn input{position:absolute;inset:0;opacity:0}
+.item{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:var(--line);flex:none}
+.item .body{flex:1;min-width:0}
+.item .t{font-weight:700}
+.pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--green2);margin-right:4px;text-transform:uppercase}
+.pill.amber{background:#fbefd6;color:#8a5a00}.pill.red{background:#f7dcd8;color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);text-transform:uppercase}
+td.n,th.n{text-align:right}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
+.stat{background:var(--soft);border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:18px}
+.stat small{color:var(--muted);font-size:11px;text-transform:uppercase}
+.flag{background:#fbefd6;color:#6b4700;border-radius:8px;padding:6px 10px;font-size:13px;margin:4px 0}
+.dayrow{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
+.dayrow:first-child{border-top:0}
+.center{text-align:center}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:s 0.8s linear infinite;vertical-align:-2px}
+@keyframes s{to{transform:rotate(360deg)}}
+.hide{display:none!important}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 80px);background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:90vw}
+.lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
+.lightbox img{max-width:100%;max-height:100%}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">H&amp;H Agri</div>
+  <div class="who" id="who"></div>
+</header>
+<main id="app"><div class="card center muted"><span class="spin"></span> Loading…</div></main>
+<nav id="nav" class="hide"></nav>
+
+<script>
+const SUPABASE_URL = "https://wefsaiqskocfpqsaqkgh.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndlZnNhaXFza29jZnBxc2Fxa2doIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MzExODUsImV4cCI6MjExMjUwNzE4NX0.0ntI1rXD2dqhFtGDgsVihVOdbC4lRcxdkln6fpRZYxM";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "hh-agri-driver" } });
+
+const KINDS = { ticket: ["🧾","Ticket"], fuel: ["⛽","Fuel"], parts: ["🔧","Parts / repair"], other: ["📎","Other"] };
+const S = { user:null, member:null, trucks:[], tab:"today", date:todayStr(), shift:null, uploads:[], thumbs:{}, adminDate:todayStr(), busy:{} };
+
+/* ---------- helpers ---------- */
+function todayStr(){ return new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"}); }
+function h(tag, attrs={}, ...kids){
+  const el=document.createElement(tag);
+  for(const [k,v] of Object.entries(attrs||{})){
+    if(v==null||v===false) continue;
+    if(k.startsWith("on")) el.addEventListener(k.slice(2),v);
+    else if(k==="class") el.className=v;
+    else if(k==="value") el.value=v;
+    else el.setAttribute(k, v===true?"":v);
+  }
+  for(const k of kids.flat()){ if(k==null||k===false) continue; el.append(k instanceof Node?k:document.createTextNode(String(k))); }
+  return el;
+}
+const $app=()=>document.getElementById("app");
+function toast(msg){ const t=h("div",{class:"toast"},msg); document.body.append(t); setTimeout(()=>t.remove(),2600); }
+function money(v){ return v==null||v===""||isNaN(v)?"—":"$"+Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function num(v,d=2){ return v==null||v===""||isNaN(v)?"—":Number(v).toLocaleString("en-US",{maximumFractionDigits:d}); }
+function fmtTime(ts){ return ts? new Date(ts).toLocaleTimeString("en-US",{timeZone:"America/Chicago",hour:"numeric",minute:"2-digit"}):"—"; }
+function timeVal(ts){ if(!ts) return ""; const p=new Date(ts).toLocaleTimeString("en-GB",{timeZone:"America/Chicago",hour:"2-digit",minute:"2-digit"}); return p; }
+function fmtDate(d){ const [y,m,dd]=d.split("-").map(Number); return new Date(y,m-1,dd).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"}); }
+function centralISO(dateStr,hhmm){
+  // build a timestamp for date + HH:MM in America/Chicago
+  const [y,m,d]=dateStr.split("-").map(Number); const [H,M]=hhmm.split(":").map(Number);
+  const guess=new Date(Date.UTC(y,m-1,d,H,M));
+  const asCentral=new Date(guess.toLocaleString("en-US",{timeZone:"America/Chicago"}));
+  const asUTC=new Date(guess.toLocaleString("en-US",{timeZone:"UTC"}));
+  return new Date(guess.getTime()+(asUTC-asCentral)).toISOString();
+}
+function memberName(id){ return (S.members||[]).find(m=>m.user_id===id)?.display_name || "Driver"; }
+
+async function resizeImage(file){
+  if(!file.type.startsWith("image/")) return file;
+  try{
+    const bmp = await createImageBitmap(file);
+    const max=1800, sc=Math.min(1, max/Math.max(bmp.width,bmp.height));
+    const c=document.createElement("canvas"); c.width=Math.round(bmp.width*sc); c.height=Math.round(bmp.height*sc);
+    c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",0.85));
+    return blob||file;
+  }catch(e){ return file; }
+}
+async function callAI(payload){
+  const { data, error } = await sb.functions.invoke("hh-ai",{ body: payload });
+  if(error){
+    let msg=error.message;
+    try{ const j=await error.context.json(); if(j?.error) msg=j.error; }catch(_){}
+    throw new Error(msg);
+  }
+  if(data?.error) throw new Error(data.error);
+  return data;
+}
+
+/* ---------- auth ---------- */
+async function boot(){
+  const { data:{ session } } = await sb.auth.getSession();
+  S.user = session?.user || null;
+  sb.auth.onAuthStateChange((_e, s)=>{ const was=S.user?.id; S.user=s?.user||null; if(was!==S.user?.id) loadMember(); });
+  await loadMember();
+}
+async function loadMember(){
+  if(!S.user){ S.member=null; return renderAuth(); }
+  const { data } = await sb.from("hh_members").select("*").eq("user_id",S.user.id).maybeSingle();
+  S.member=data;
+  if(!S.member){
+    const pending = localStorage.getItem("hh-pending-name");
+    if(pending){
+      await sb.from("hh_members").insert({ user_id:S.user.id, display_name:pending });
+      localStorage.removeItem("hh-pending-name");
+      return loadMember();
+    }
+    return renderJoin();
+  }
+  if(!S.member.approved) return renderPending();
+  const t = await sb.from("hh_trucks").select("*").eq("active",true).order("id");
+  S.trucks=t.data||[];
+  if(S.member.role==="admin"){ const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[]; }
+  renderShell();
+  go(S.tab);
+}
+function setHeader(){
+  const w=document.getElementById("who"); w.replaceChildren();
+  if(S.user){
+    w.append(S.member?.display_name || S.user.email, h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab="today"; }},"Sign out"));
+  }
+}
+function renderAuth(mode="in"){
+  document.getElementById("nav").classList.add("hide"); setHeader();
+  const msg=h("div");
+  const name=h("input",{placeholder:"Your name (e.g. Jackie Williams)",autocomplete:"name"});
+  const email=h("input",{type:"email",placeholder:"Email",autocomplete:"email",autocapitalize:"off"});
+  const pw=h("input",{type:"password",placeholder:"Password (6+ characters)",autocomplete:mode==="in"?"current-password":"new-password"});
+  const submit=async(e)=>{
+    e.preventDefault(); msg.replaceChildren(); btn.disabled=true;
+    try{
+      if(mode==="in"){
+        const { error } = await sb.auth.signInWithPassword({ email:email.value.trim(), password:pw.value });
+        if(error) throw error;
+      }else{
+        if(!name.value.trim()) throw new Error("Enter your name");
+        localStorage.setItem("hh-pending-name", name.value.trim());
+        const uname=(email.value.split("@")[0]||"driver").replace(/[^a-z0-9]/gi,"").toLowerCase().slice(0,16)+Math.floor(1000+Math.random()*9000);
+        const { data, error } = await sb.auth.signUp({ email:email.value.trim(), password:pw.value, options:{ data:{ username:uname, full_name:name.value.trim() }, emailRedirectTo: location.href.split("#")[0] } });
+        if(error) throw error;
+        if(!data.session){ msg.append(h("div",{class:"ok"},"Check your email and tap the confirm link, then come back here and sign in.")); btn.disabled=false; return; }
+      }
+    }catch(err){ msg.append(h("div",{class:"err"},err.message||String(err))); }
+    btn.disabled=false;
+  };
+  const btn=h("button",{class:"btn",type:"submit"},mode==="in"?"Sign in":"Create account");
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("h2",{},mode==="in"?"Driver sign in":"New driver account"),
+      h("form",{onsubmit:submit}, mode==="up"?[h("label",{},"Name"),name]:null, h("label",{},"Email"),email, h("label",{},"Password"),pw, btn, msg),
+      h("button",{class:"btn alt",onclick:()=>renderAuth(mode==="in"?"up":"in")}, mode==="in"?"New driver? Create an account":"Have an account? Sign in"),
+      mode==="in"?h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.href.split("#")[0]}); toast("Password reset email sent"); }},"Forgot password"):null
+    ),
+    h("p",{class:"muted center"},"Tip: in Safari tap Share → Add to Home Screen to use this like an app.")
+  );
+}
+function renderJoin(){
+  setHeader(); document.getElementById("nav").classList.add("hide");
+  const name=h("input",{placeholder:"Your name"});
+  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"Join H&H Agri"),h("label",{},"Your name"),name,
+    h("button",{class:"btn",onclick:async()=>{ if(!name.value.trim()) return; const {error}=await sb.from("hh_members").insert({user_id:S.user.id,display_name:name.value.trim()}); if(error) return toast(error.message); loadMember(); }},"Request access")));
+}
+function renderPending(){
+  setHeader(); document.getElementById("nav").classList.add("hide");
+  $app().replaceChildren(h("div",{class:"card center"},h("div",{class:"big"},"⏳"),h("h2",{},"Waiting for approval"),
+    h("p",{class:"muted"},"Your account is set up. The office needs to approve you before you can log days."),
+    h("button",{class:"btn alt",onclick:loadMember},"Check again")));
+}
+
+/* ---------- shell ---------- */
+function renderShell(){
+  setHeader();
+  const nav=document.getElementById("nav"); nav.classList.remove("hide");
+  const tabs=[["today","📋","Today"],["history","🗓️","My days"]];
+  if(S.member.role==="admin") tabs.push(["office","🏢","Office"]);
+  nav.replaceChildren(...tabs.map(([k,i,l])=>h("button",{class:S.tab===k?"on":"",onclick:()=>go(k)},h("span",{},i),l)));
+}
+function go(tab){ S.tab=tab; renderShell(); if(tab==="today") loadToday(); else if(tab==="history") loadHistory(); else loadOffice(); window.scrollTo(0,0); }
+
+/* ---------- today ---------- */
+async function loadToday(){
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  const { data } = await sb.from("hh_shifts").select("*").eq("user_id",S.user.id).eq("work_date",S.date).order("created_at").limit(1);
+  S.shift=data?.[0]||null;
+  S.uploads=[];
+  if(S.shift){ const u=await sb.from("hh_uploads").select("*").eq("shift_id",S.shift.id).order("created_at"); S.uploads=u.data||[]; await loadThumbs(S.uploads); }
+  renderToday();
+}
+async function loadThumbs(list){
+  const need=list.filter(u=>!S.thumbs[u.storage_path]).map(u=>u.storage_path);
+  if(!need.length) return;
+  const { data } = await sb.storage.from("hh-agri").createSignedUrls(need, 3600);
+  (data||[]).forEach(d=>{ if(d.signedUrl) S.thumbs[d.path]=d.signedUrl; });
+}
+async function ensureShift(){
+  if(S.shift) return S.shift;
+  const { data, error } = await sb.from("hh_shifts").insert({ work_date:S.date, truck:S.member.default_truck || defaultTruckFor(S.member.display_name) }).select().single();
+  if(error) throw error; S.shift=data; return data;
+}
+function defaultTruckFor(name){ const n=(name||"").toLowerCase(); const t=S.trucks.find(t=>(t.label||"").toLowerCase().includes(n.split(" ")[0])); return t?.id || S.trucks[0]?.id || null; }
+async function saveShift(patch){
+  await ensureShift();
+  patch.updated_at=new Date().toISOString();
+  const { data, error } = await sb.from("hh_shifts").update(patch).eq("id",S.shift.id).select().single();
+  if(error){ toast(error.message); return; }
+  S.shift=data;
+}
+function renderToday(){
+  const sh=S.shift||{};
+  const isToday=S.date===todayStr();
+  const dateIn=h("input",{type:"date",value:S.date,max:todayStr(),onchange:e=>{ S.date=e.target.value||todayStr(); loadToday(); }});
+  const truckSel=h("select",{onchange:e=>saveShift({truck:e.target.value})},
+    S.trucks.map(t=>h("option",{value:t.id,selected:(sh.truck||S.member.default_truck||defaultTruckFor(S.member.display_name))===t.id},t.label||t.id)));
+  const startIn=h("input",{type:"time",value:timeVal(sh.start_time),onchange:e=>{ if(e.target.value) saveShift({start_time:centralISO(S.date,e.target.value)}).then(renderToday); }});
+  const endIn=h("input",{type:"time",value:timeVal(sh.end_time),onchange:e=>{ if(e.target.value) saveShift({end_time:centralISO(S.date,e.target.value)}).then(renderToday); }});
+  const odoS=h("input",{type:"number",inputmode:"numeric",placeholder:"Start",value:sh.start_odometer??"",onchange:e=>saveShift({start_odometer:e.target.value===""?null:Number(e.target.value)})});
+  const odoE=h("input",{type:"number",inputmode:"numeric",placeholder:"End",value:sh.end_odometer??"",onchange:e=>saveShift({end_odometer:e.target.value===""?null:Number(e.target.value)})});
+  const notes=h("textarea",{placeholder:"Anything the office should know (wait time, breakdowns, where you loaded/dumped…)",value:sh.notes||"",onchange:e=>saveShift({notes:e.target.value})});
+
+  const clock = !sh.start_time
+    ? h("button",{class:"btn",onclick:async()=>{ await saveShift({start_time:new Date().toISOString(), truck:truckSel.value}); renderToday(); toast("Day started"); }},"▶ Start day now")
+    : !sh.end_time
+      ? h("button",{class:"btn warn",onclick:async()=>{ await saveShift({end_time:new Date().toISOString()}); renderToday(); toast("Day ended – build your haul log below"); }},"■ End day now")
+      : null;
+
+  const upTiles=Object.entries(KINDS).map(([k,[icon,label]])=>
+    h("label",{class:"upbtn"},h("span",{},icon),label,
+      h("input",{type:"file",accept:"image/*,application/pdf",multiple:true,onchange:e=>handleFiles(k,[...e.target.files],e.target)})));
+
+  const list=h("div",{}, S.uploads.length? S.uploads.map(uploadItem) : h("div",{class:"muted"},"No photos yet. Snap each scale ticket as you go, and every fuel or parts receipt."));
+
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("div",{class:"row"},h("div",{},h("label",{},"Date"),dateIn),h("div",{},h("label",{},"Truck"),truckSel)),
+      h("div",{class:"row"},h("div",{},h("label",{},"Start time"),startIn),h("div",{},h("label",{},"End time"),endIn)),
+      clock,
+      h("label",{},"Odometer"),h("div",{class:"row"},odoS,odoE),
+      h("label",{},"Notes"),notes,
+      !isToday?h("p",{class:"muted"},"You're editing "+fmtDate(S.date)+"."):null
+    ),
+    h("div",{class:"card"},
+      h("h2",{},"Add photos"),
+      h("div",{class:"grid4"},upTiles),
+      h("p",{class:"muted"},"Take a clear, flat photo. The app reads each one automatically."),
+      h("h3",{},"Today's photos ("+S.uploads.length+")"), list
+    ),
+    h("div",{class:"card"},
+      h("h2",{},"Haul log"),
+      h("button",{class:"btn",id:"buildBtn",disabled:!S.shift||S.busy.log,onclick:buildLog},
+        S.busy.log?[h("span",{class:"spin"})," Building…"]:(sh.haul_log?"↻ Rebuild haul log":"✨ Build haul log")),
+      sh.haul_log? renderLog(sh.haul_log, sh) : h("p",{class:"muted"},"When you're done for the day, tap Build. The AI turns your times, tickets and receipts into the day's haul log for the office.")
+    )
+  );
+}
+function uploadItem(u){
+  const [icon,label]=KINDS[u.kind]||KINDS.other;
+  const ex=u.extracted||{};
+  let line="";
+  if(u.status==="new") line="Reading…";
+  else if(u.status==="error") line=ex.error||"Couldn't read this one";
+  else if(u.kind==="ticket") line=[ex.ticket_number&&("#"+ex.ticket_number), ex.customer, ex.material, ex.net_tons!=null?num(ex.net_tons)+" tons":(ex.net!=null?num(ex.net,0)+" "+(ex.weight_unit||""):(ex.cu_yds!=null?num(ex.cu_yds)+" yds":null))].filter(Boolean).join(" · ");
+  else if(u.kind==="fuel") line=[ex.vendor, ex.gallons!=null&&num(ex.gallons)+" gal", ex.fuel_type, money(ex.total)].filter(Boolean).join(" · ");
+  else line=[u.vendor, ex.category, u.amount!=null&&money(u.amount), ex.what_it_is].filter(Boolean).join(" · ");
+  const url=S.thumbs[u.storage_path];
+  const canEdit = u.user_id===S.user.id || S.member.role==="admin";
+  return h("div",{class:"item"},
+    url&&!u.storage_path.endsWith(".pdf")?h("img",{src:url,alt:"",onclick:()=>lightbox(url)}):h("div",{style:"width:64px;height:64px;border-radius:8px;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:26px;flex:none"},icon),
+    h("div",{class:"body"},
+      h("div",{class:"t"},icon+" "+label+" ",
+        u.status==="new"?h("span",{class:"pill amber"},"reading"):u.status==="error"?h("span",{class:"pill red"},"check"):h("span",{class:"pill"},ex.confidence==="low"?"low confidence":"read")),
+      h("div",{class:"muted"},line||"—"),
+      u.note?h("div",{class:"muted"},"Note: "+u.note):null,
+      canEdit?h("div",{style:"margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"},
+        h("button",{class:"btn alt small",onclick:()=>reread(u)},"Re-read"),
+        h("button",{class:"btn alt small",onclick:()=>addNote(u)},"Note"),
+        h("button",{class:"btn alt small",onclick:()=>delUpload(u)},"Delete")):null
+    ));
+}
+function lightbox(url){ const lb=h("div",{class:"lightbox",onclick:()=>lb.remove()},h("img",{src:url})); document.body.append(lb); }
+async function handleFiles(kind, files, input){
+  if(!files.length) return;
+  input.value="";
+  try{ await ensureShift(); }catch(e){ return toast(e.message); }
+  for(const f of files){
+    try{
+      const blob=await resizeImage(f);
+      const ext = (blob.type==="application/pdf")?"pdf":(blob.type==="image/png"?"png":"jpg");
+      const path=`${S.user.id}/${S.date}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
+      const up=await sb.storage.from("hh-agri").upload(path, blob, { contentType: blob.type||"image/jpeg", upsert:false });
+      if(up.error) throw up.error;
+      const { data:row, error } = await sb.from("hh_uploads").insert({ shift_id:S.shift.id, work_date:S.date, truck:S.shift.truck, kind, storage_path:path }).select().single();
+      if(error) throw error;
+      S.uploads.push(row); await loadThumbs([row]); renderToday();
+      callAI({action:"extract",upload_id:row.id}).then(r=>{ replaceUpload(r.upload); }).catch(e=>{ replaceUpload({...row,status:"error",extracted:{error:e.message}}); });
+    }catch(e){ toast("Upload failed: "+(e.message||e)); }
+  }
+}
+function replaceUpload(u){
+  const i=S.uploads.findIndex(x=>x.id===u.id); if(i>=0){ S.uploads[i]=u; if(S.tab==="today") renderToday(); }
+  const j=S.office?.uploads.findIndex(x=>x.id===u.id); if(j>=0){ S.office.uploads[j]=u; if(S.tab==="office") toast(u.status==="read"?"Photo re-read":"Updated"); }
+}
+async function reread(u){ replaceUpload({...u,status:"new"}); try{ const r=await callAI({action:"extract",upload_id:u.id}); replaceUpload(r.upload);}catch(e){ replaceUpload({...u,status:"error",extracted:{error:e.message}}); } }
+async function addNote(u){ const n=prompt("Note for this photo (e.g. 'load 3, Y Camp', 'DEF only')",u.note||""); if(n==null) return; const {data}=await sb.from("hh_uploads").update({note:n}).eq("id",u.id).select().single(); if(data) replaceUpload(data); }
+async function delUpload(u){ if(!confirm("Delete this photo?")) return; await sb.storage.from("hh-agri").remove([u.storage_path]); await sb.from("hh_uploads").delete().eq("id",u.id); S.uploads=S.uploads.filter(x=>x.id!==u.id); renderToday(); }
+async function buildLog(){
+  if(S.uploads.some(u=>u.status==="new")) return toast("Still reading photos – try again in a few seconds");
+  S.busy.log=true; renderToday();
+  try{ const r=await callAI({action:"build_log",shift_id:S.shift.id}); S.shift=r.shift; toast("Haul log ready"); }
+  catch(e){ toast(e.message); }
+  S.busy.log=false; renderToday();
+}
+
+/* ---------- haul log view ---------- */
+function renderLog(L, sh){
+  const t=L.totals||{};
+  const loads=(L.loads||[]);
+  return h("div",{},
+    h("div",{class:"muted"},[fmtDate(L.date||sh.work_date), L.driver, L.truck].filter(Boolean).join(" · ")),
+    h("div",{class:"stats"},
+      h("div",{class:"stat"},h("b",{},num(t.loads??loads.length,0)),h("small",{},"Loads")),
+      h("div",{class:"stat"},h("b",{},t.tons!=null?num(t.tons):t.cwt!=null?num(t.cwt):t.cu_yds!=null?num(t.cu_yds):"—"),h("small",{},t.tons!=null?"Tons":t.cwt!=null?"CWT":t.cu_yds!=null?"Cu yds":"Qty")),
+      h("div",{class:"stat"},h("b",{},L.hours_on_duty!=null?num(L.hours_on_duty,1):"—"),h("small",{},"Hours"))),
+    h("div",{class:"muted"},`${L.start||"—"} – ${L.end||"—"}`+(L.miles!=null?` · ${num(L.miles,0)} mi`:"")),
+    loads.length?h("table",{},h("thead",{},h("tr",{},h("th",{},"#"),h("th",{},"Ticket / job"),h("th",{class:"n"},"Qty"))),
+      h("tbody",{},loads.map(l=>h("tr",{},h("td",{},l.n??""),
+        h("td",{},h("div",{},[l.ticket_number&&"#"+l.ticket_number,l.time].filter(Boolean).join(" · ")),h("div",{class:"muted"},[l.customer,l.job,l.material].filter(Boolean).join(" · ")),
+          (l.origin||l.destination)?h("div",{class:"muted"},(l.origin||"?")+" → "+(l.destination||"?")):null),
+        h("td",{class:"n"},l.quantity!=null?num(l.quantity)+" "+(l.unit||""):"—"))))):null,
+    (t.by_customer||[]).length?[h("h3",{},"By customer"),h("table",{},h("tbody",{},t.by_customer.map(c=>h("tr",{},h("td",{},[c.customer,c.job].filter(Boolean).join(" – ")),h("td",{class:"n"},num(c.loads,0)+" loads"),h("td",{class:"n"},c.quantity!=null?num(c.quantity)+" "+(c.unit||""):"")))))]:null,
+    ((L.fuel||[]).length||(L.expenses||[]).length)?[h("h3",{},"Fuel & expenses"),h("table",{},h("tbody",{},
+      (L.fuel||[]).map(f=>h("tr",{},h("td",{},"⛽ "+(f.vendor||"Fuel")+(f.fuel_type?" ("+f.fuel_type+")":"")),h("td",{class:"n"},f.gallons!=null?num(f.gallons)+" gal":""),h("td",{class:"n"},money(f.total)))),
+      (L.expenses||[]).map(x=>h("tr",{},h("td",{},"🔧 "+[x.vendor,x.category].filter(Boolean).join(" – ")),h("td",{class:"n"},""),h("td",{class:"n"},money(x.total))))
+    ))]:null,
+    (L.flags||[]).filter(Boolean).map(f=>h("div",{class:"flag"},"⚠ "+f)),
+    L.summary?h("p",{},L.summary):null,
+    sh.log_built_at?h("div",{class:"muted"},"Built "+new Date(sh.log_built_at).toLocaleString("en-US",{timeZone:"America/Chicago",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})):null
+  );
+}
+
+/* ---------- history ---------- */
+async function loadHistory(){
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  const { data } = await sb.from("hh_shifts").select("id,work_date,truck,start_time,end_time,haul_log").eq("user_id",S.user.id).order("work_date",{ascending:false}).limit(60);
+  const rows=(data||[]);
+  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"My days"),
+    rows.length?rows.map(r=>h("div",{class:"dayrow",onclick:()=>{ S.date=r.work_date; go("today"); }},
+      h("div",{},h("div",{class:"t"},fmtDate(r.work_date)),h("div",{class:"muted"},[r.truck, fmtTime(r.start_time)+"–"+fmtTime(r.end_time)].filter(Boolean).join(" · "))),
+      h("div",{},r.haul_log?h("span",{class:"pill"},(r.haul_log.totals?.loads??r.haul_log.loads?.length??0)+" loads"):h("span",{class:"pill amber"},"no log"))
+    )):h("p",{class:"muted"},"No days logged yet.")));
+}
+
+/* ---------- office (admin) ---------- */
+function weekStart(d){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd); const dow=(dt.getDay()+6)%7; dt.setDate(dt.getDate()-dow); return dt.toLocaleDateString("en-CA"); }
+function addDays(d,n){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd+n); return dt.toLocaleDateString("en-CA"); }
+async function loadOffice(){
+  $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
+  const m=await sb.from("hh_members").select("*").order("display_name"); S.members=m.data||[];
+  const ws=weekStart(S.adminDate), we=addDays(ws,6);
+  const [sh,up]=await Promise.all([
+    sb.from("hh_shifts").select("*").gte("work_date",ws).lte("work_date",we).order("work_date",{ascending:false}),
+    sb.from("hh_uploads").select("*").gte("work_date",ws).lte("work_date",we).order("created_at")
+  ]);
+  S.office={ ws, we, shifts:sh.data||[], uploads:up.data||[] };
+  renderOffice();
+}
+function renderOffice(){
+  const O=S.office; const pending=S.members.filter(m=>!m.approved);
+  // weekly roll-up by truck
+  const byTruck={};
+  for(const s of O.shifts){ const k=s.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0}; const L=s.haul_log; byTruck[k].days++;
+    if(L){ byTruck[k].loads+=Number(L.totals?.loads??L.loads?.length??0)||0; byTruck[k].tons+=Number(L.totals?.tons)||0; byTruck[k].hours+=Number(L.hours_on_duty)||0; } }
+  for(const u of O.uploads){ const k=u.truck||"—"; byTruck[k]??={loads:0,tons:0,hours:0,days:0,fuel:0,gal:0,parts:0};
+    if(u.kind==="fuel"){ byTruck[k].fuel+=Number(u.amount)||0; byTruck[k].gal+=Number(u.gallons)||0; } else if(u.kind!=="ticket") byTruck[k].parts+=Number(u.amount)||0; }
+
+  $app().replaceChildren(
+    pending.length?h("div",{class:"card"},h("h2",{},"Drivers waiting for approval"),pending.map(p=>approveRow(p))):null,
+    h("div",{class:"card"},
+      h("div",{class:"row",style:"align-items:center"},
+        h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{ S.adminDate=addDays(O.ws,-7); loadOffice(); }},"◀"),
+        h("div",{class:"center"},h("b",{},"Week of "+fmtDate(O.ws)),h("div",{class:"muted"},fmtDate(O.ws)+" – "+fmtDate(O.we))),
+        h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{ S.adminDate=addDays(O.ws,7); loadOffice(); }},"▶")),
+      h("h3",{},"By truck"),
+      Object.keys(byTruck).length?h("table",{},h("thead",{},h("tr",{},h("th",{},"Truck"),h("th",{class:"n"},"Days"),h("th",{class:"n"},"Loads"),h("th",{class:"n"},"Tons"),h("th",{class:"n"},"Fuel"),h("th",{class:"n"},"Parts"))),
+        h("tbody",{},Object.entries(byTruck).sort().map(([k,v])=>h("tr",{},h("td",{},k),h("td",{class:"n"},v.days),h("td",{class:"n"},v.loads),h("td",{class:"n"},num(v.tons,1)),h("td",{class:"n"},money(v.fuel)),h("td",{class:"n"},money(v.parts)))))):h("p",{class:"muted"},"Nothing logged this week."),
+      h("div",{class:"row"},
+        h("button",{class:"btn alt",onclick:exportLoads},"⬇ Loads CSV"),
+        h("button",{class:"btn alt",onclick:exportExpenses},"⬇ Receipts CSV"))
+    ),
+    h("div",{class:"card"},h("h2",{},"Driver days"),
+      O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week.")),
+    h("div",{class:"card"},h("h2",{},"Team"),S.members.filter(m=>m.approved).map(m=>teamRow(m)))
+  );
+}
+function approveRow(p){
+  const truck=h("select",{},h("option",{value:""},"Truck…"),S.trucks.map(t=>h("option",{value:t.id,selected:defaultTruckFor(p.display_name)===t.id},t.label||t.id)));
+  return h("div",{class:"item"},h("div",{class:"body"},h("div",{class:"t"},p.display_name),truck,
+    h("div",{style:"display:flex;gap:6px;margin-top:6px"},
+      h("button",{class:"btn small",onclick:async()=>{ const {error}=await sb.from("hh_members").update({approved:true,default_truck:truck.value||null}).eq("user_id",p.user_id); if(error) return toast(error.message); toast("Approved"); loadOffice(); }},"Approve"),
+      h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Remove this request?")) return; await sb.from("hh_members").delete().eq("user_id",p.user_id); loadOffice(); }},"Remove"))));
+}
+function teamRow(m){
+  const truck=h("select",{onchange:async e=>{ await sb.from("hh_members").update({default_truck:e.target.value||null}).eq("user_id",m.user_id); toast("Saved"); }},
+    h("option",{value:""},"No default truck"),S.trucks.map(t=>h("option",{value:t.id,selected:m.default_truck===t.id},t.label||t.id)));
+  return h("div",{class:"item"},h("div",{class:"body"},h("div",{class:"t"},m.display_name+(m.role==="admin"?" (office)":"")),m.role!=="admin"?truck:null));
+}
+function officeDay(s){
+  const ups=S.office.uploads.filter(u=>u.shift_id===s.id);
+  const L=s.haul_log;
+  const box=h("div",{class:"hide"});
+  const row=h("div",{class:"dayrow",onclick:async()=>{
+      box.classList.toggle("hide");
+      if(!box.classList.contains("hide")&&!box.childNodes.length){
+        await loadThumbs(ups);
+        box.append(
+          h("div",{class:"muted"},`Start ${fmtTime(s.start_time)} · End ${fmtTime(s.end_time)}`+(s.start_odometer!=null?` · Odo ${num(s.start_odometer,0)}–${num(s.end_odometer,0)}`:"")),
+          s.notes?h("p",{},"Notes: "+s.notes):null,
+          L?renderLog(L,s):h("p",{class:"muted"},"No haul log built yet."),
+          h("button",{class:"btn alt",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; try{ const r=await callAI({action:"build_log",shift_id:s.id}); Object.assign(s,r.shift); renderOffice(); toast("Rebuilt"); }catch(err){ toast(err.message); e.target.disabled=false; e.target.textContent="Build / rebuild haul log"; } }},"Build / rebuild haul log"),
+          h("h3",{},"Photos ("+ups.length+")"), ups.map(u=>uploadItem(u)));
+      }
+    }},
+    h("div",{},h("div",{class:"t"},memberName(s.user_id)+" · "+fmtDate(s.work_date)),h("div",{class:"muted"},[s.truck, fmtTime(s.start_time)+"–"+fmtTime(s.end_time), ups.length+" photos"].join(" · "))),
+    L?h("span",{class:"pill"},(L.totals?.loads??L.loads?.length??0)+" loads"):h("span",{class:"pill amber"},"no log"));
+  return h("div",{},row,box);
+}
+function csvCell(v){ v=v==null?"":String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
+function download(name, rows){
+  const csv=rows.map(r=>r.map(csvCell).join(",")).join("\n");
+  const a=h("a",{href:URL.createObjectURL(new Blob([csv],{type:"text/csv"})),download:name}); document.body.append(a); a.click(); a.remove();
+}
+function exportLoads(){
+  const rows=[["Date","Driver","Truck","Load #","Ticket #","Time","Customer","Job","Material","Origin","Destination","Quantity","Unit","Net lbs"]];
+  for(const s of S.office.shifts){ for(const l of (s.haul_log?.loads||[])) rows.push([s.work_date,memberName(s.user_id),s.truck,l.n,l.ticket_number,l.time,l.customer,l.job,l.material,l.origin,l.destination,l.quantity,l.unit,l.net_lbs]); }
+  download(`HH-Agri-loads-${S.office.ws}.csv`, rows);
+}
+function exportExpenses(){
+  const rows=[["Date","Driver","Truck","Type","Vendor","Gallons","Amount","Category","Note"]];
+  for(const u of S.office.uploads.filter(u=>u.kind!=="ticket")) rows.push([u.work_date,memberName(u.user_id),u.truck,u.kind,u.vendor,u.gallons,u.amount,u.extracted?.category||u.extracted?.fuel_type||"",u.note]);
+  download(`HH-Agri-receipts-${S.office.ws}.csv`, rows);
+}
+
+boot();
+</script>
+</body>
+</html>
