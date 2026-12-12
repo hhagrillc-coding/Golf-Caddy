@@ -906,7 +906,8 @@ function renderOffice(){
         h("button",{class:"btn alt",onclick:exportExpenses},"⬇ Receipts CSV"))
     ),
     h("div",{class:"card"},h("h2",{},"Driver days"),
-      O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week.")),
+      O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week."),
+      h("button",{class:"btn alt",onclick:addDayForm},"＋ Add a day for a driver")),
     h("div",{class:"card"},h("h2",{},"Drivers"),
       S.members.filter(m=>m.approved).map(m=>teamRow(m)),
       addDriverForm())
@@ -955,16 +956,63 @@ function addDriverForm(){
   return h("div",{style:"border-top:1px solid var(--line);margin-top:8px;padding-top:6px"},
     h("h3",{},"Add a driver"),name,h("div",{class:"row",style:"margin-top:8px"},phone,pin),h("div",{style:"margin-top:8px"},truck),btn);
 }
+function hoursCard(s, redraw){
+  const truck=h("select",{},h("option",{value:""},"Truck…"),S.trucks.map(t=>h("option",{value:t.id,selected:s.truck===t.id},t.label||t.id)));
+  const st=h("input",{type:"time",value:timeVal(s.start_time)}), en=h("input",{type:"time",value:timeVal(s.end_time)});
+  const endNext=h("input",{type:"checkbox",style:"width:auto"});
+  if(s.start_time&&s.end_time&&new Date(s.end_time).toLocaleDateString("en-CA",{timeZone:"America/Chicago"})!==s.work_date) endNext.checked=true;
+  const os=h("input",{type:"number",inputmode:"numeric",placeholder:"Start",value:s.start_odometer??""});
+  const oe=h("input",{type:"number",inputmode:"numeric",placeholder:"End",value:s.end_odometer??""});
+  const notes=h("textarea",{placeholder:"Notes",value:s.notes||""});
+  const hrs = s.start_time&&s.end_time ? Math.round((new Date(s.end_time)-new Date(s.start_time))/36e5*10)/10 : null;
+  return h("div",{class:"card"},
+    h("h2",{},"Hours & truck"),
+    h("div",{class:"row"},h("div",{},h("label",{},"Start"),st),h("div",{},h("label",{},"End"),en)),
+    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},endNext,"Ended after midnight (next day)"),
+    hrs!=null?h("div",{class:"muted"},"On duty: "+hrs+" hours"):null,
+    h("label",{},"Truck"),truck,
+    h("label",{},"Odometer"),h("div",{class:"row"},os,oe),
+    h("label",{},"Notes"),notes,
+    h("button",{class:"btn",onclick:async()=>{
+      const patch={ truck:truck.value||null, notes:notes.value,
+        start_time: st.value?centralISO(s.work_date,st.value):null,
+        end_time: en.value?centralISO(endNext.checked?addDays(s.work_date,1):s.work_date,en.value):null,
+        start_odometer: os.value===""?null:Number(os.value), end_odometer: oe.value===""?null:Number(oe.value) };
+      if(patch.start_time&&patch.end_time&&new Date(patch.end_time)<=new Date(patch.start_time)) return toast("End is before start – check the times or tick 'after midnight'");
+      if(await saveManual(s,patch)){ toast("Hours saved"+(s.haul_log?.source==="ai"?" – tap Rebuild haul log":"")); redraw(); }
+    }},"Save hours"));
+}
 function officeEditDay(s){
   const back=()=>renderOffice();
   const draw=()=>{ $app().replaceChildren(
     h("div",{class:"card"},h("b",{},memberName(s.user_id)+" · "+fmtDate(s.work_date)+(s.truck?" · "+s.truck:"")),
+      s.submitted_at?h("div",{class:"muted"},"Submitted by driver "+fmtTime(s.submitted_at)):h("div",{class:"muted"},"Not submitted"),
       h("button",{class:"btn alt",onclick:back},"← Back to office")),
+    hoursCard(s, draw),
     manualCard(s, draw),
     h("div",{class:"card"},h("h2",{},"Haul log"),
       h("button",{class:"btn",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; await buildFor(s); draw(); }},s.haul_log?"↻ Rebuild haul log":"Build haul log"),
       s.haul_log?renderLog(s.haul_log,s):null)); };
   draw(); window.scrollTo(0,0);
+}
+function addDayForm(){
+  const drv=h("select",{},h("option",{value:""},"Driver…"),(S.members||[]).filter(m=>m.role==="driver"&&m.approved).map(d=>h("option",{value:d.user_id},d.display_name)));
+  const date=h("input",{type:"date",value:todayStr(),max:todayStr()});
+  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"Add a day for a driver"),
+    h("p",{class:"muted"},"For a day the driver didn't log in the app."),
+    h("label",{},"Driver"),drv,h("label",{},"Date"),date,
+    h("button",{class:"btn",onclick:async()=>{
+      if(!drv.value) return toast("Pick a driver");
+      const d=(S.members||[]).find(m=>m.user_id===drv.value);
+      const ex=await sb.from("hh_shifts").select("*").eq("user_id",drv.value).eq("work_date",date.value).limit(1);
+      let s=ex.data?.[0];
+      if(!s){ const r=await sb.from("hh_shifts").insert({user_id:drv.value,work_date:date.value,truck:d?.default_truck||null}).select().single(); if(r.error) return toast(r.error.message); s=r.data; }
+      else toast("That day already exists – opening it");
+      if(S.office && !S.office.shifts.find(x=>x.id===s.id)) S.office.shifts.unshift(s);
+      officeEditDay(s);
+    }},"Open day"),
+    h("button",{class:"btn alt",onclick:()=>renderOffice()},"Cancel")));
+  window.scrollTo(0,0);
 }
 function officeDay(s){
   const ups=S.office.uploads.filter(u=>u.shift_id===s.id);
@@ -979,7 +1027,7 @@ function officeDay(s){
           s.notes?h("p",{},"Notes: "+s.notes):null,
           L?renderLog(L,s):h("p",{class:"muted"},"No haul log built yet."),
           h("button",{class:"btn alt",onclick:async(e)=>{ e.target.disabled=true; e.target.textContent="Building…"; try{ await buildFor(s); renderOffice(); }catch(err){ toast(err.message); e.target.disabled=false; e.target.textContent="Build / rebuild haul log"; } }},"Build / rebuild haul log"),
-          h("button",{class:"btn alt",onclick:()=>officeEditDay(s)},"✎ Add / edit loads & expenses"),
+          h("button",{class:"btn alt",onclick:()=>officeEditDay(s)},"✎ Edit hours, loads & expenses"),
           h("h3",{},"Photos ("+ups.length+")"), ups.map(u=>uploadItem(u)));
       }
     }},
