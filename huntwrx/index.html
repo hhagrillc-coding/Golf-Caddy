@@ -46,6 +46,17 @@ header h1 b{color:var(--orange)}
 <style>
 #map{position:relative;background:#2b3127}
 #layerBtn{position:absolute;z-index:500;right:10px;top:10px}
+#fsBtn{position:absolute;z-index:500;right:10px;top:56px}
+#app.fs{grid-template-rows:minmax(0,1fr)}
+#app.fs>header,#app.fs>#sheet{display:none}
+#app.fs #layerBtn{top:calc(env(safe-area-inset-top) + 10px)}
+#app.fs #fsBtn{top:calc(env(safe-area-inset-top) + 56px)}
+#fsBar{display:none;position:absolute;z-index:500;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#1b1f17e6;border:1px solid var(--line);border-radius:12px;padding:8px 12px 2px}
+#app.fs #fsBar{display:block}
+#app.fs #coord{bottom:calc(env(safe-area-inset-bottom) + 96px)}
+.fsTop{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+#fsWind{color:var(--orange);font-weight:600}
+#fsSlider{width:100%;height:40px;accent-color:var(--orange)}
 #coord{position:absolute;z-index:500;left:10px;bottom:10px;background:#1b1f17cc;padding:4px 8px;border-radius:8px;font-size:13px;color:var(--mute)}
 .leaflet-container{background:#2b3127;font:inherit}
 .pin{width:22px;height:22px;border-radius:50%;background:var(--orange);border:3px solid #fff;box-shadow:0 0 0 2px #0006}
@@ -56,6 +67,11 @@ header h1 b{color:var(--orange)}
 </style>
 <div id="map">
   <button class="ib" id="layerBtn">Topo</button>
+  <button class="ib" id="fsBtn" aria-label="Full screen map">⛶ Full map</button>
+  <div id="fsBar">
+    <div class="fsTop"><b id="fsWhen">–</b><span id="fsWind">–</span></div>
+    <input type="range" id="fsSlider" min="0" max="167" value="0" aria-label="Forecast hour">
+  </div>
   <div id="coord">Tap the map to drop a pin</div>
 </div>
 
@@ -452,15 +468,25 @@ const curStand = () => stands.find(s => s.id === $('spots').value);
 map.on('click', e => { $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng); });
 pin.on('dragend', () => { const ll = pin.getLatLng(); $('spots').value=''; setPos(ll.lat, ll.lng); });
 
-$('locBtn').onclick = () => {
-  if (!navigator.geolocation){ $('status').textContent = 'Location not available'; return; }
-  $('status').textContent = 'Finding you…';
+function locate(quiet){
+  if (!navigator.geolocation){ if (!quiet) $('status').textContent = 'Location not available'; return; }
+  if (!quiet) $('status').textContent = 'Finding you…';
   navigator.geolocation.getCurrentPosition(
     p => { $('spots').value=''; setPos(p.coords.latitude, p.coords.longitude, true); },
-    () => { $('status').textContent = 'Location blocked — tap the map instead'; },
-    {enableHighAccuracy:true, timeout:15000}
+    () => { if (!quiet) $('status').textContent = 'Location blocked — tap the map instead'; },
+    {enableHighAccuracy:true, timeout:15000, maximumAge:120000}
   );
-};
+}
+$('locBtn').onclick = () => locate(false);
+
+// ---------- full-screen map ----------
+function setFull(on){
+  $('app').classList.toggle('fs', on);
+  $('fsBtn').textContent = on ? '✕ Exit' : '⛶ Full map';
+  setTimeout(() => map.invalidateSize(), 50);
+}
+$('fsBtn').onclick = () => setFull(!$('app').classList.contains('fs'));
+$('fsSlider').oninput = e => { stop(); setIdx(+e.target.value); };
 
 // ---------- tabs ----------
 document.querySelector('.tabs').onclick = e => {
@@ -501,8 +527,8 @@ async function load(){
     const t = data.hourly.time, nowS = Date.now()/1000;
     let i = keep ? t.indexOf(keep) : -1;
     if (i < 0) i = t.findIndex(x => x > nowS - 3600);
-    $('slider').max = t.length - 1;
-    idx = Math.max(0, i); $('slider').value = idx;
+    $('slider').max = $('fsSlider').max = t.length - 1;
+    idx = Math.max(0, i); $('slider').value = $('fsSlider').value = idx;
     drawDays(); render();
     $('status').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
   }catch(e){
@@ -528,7 +554,7 @@ $('days').onclick = e => {
   if (i < 0) i = data.hourly.time.findIndex(x => x >= data.daily.time[d]);
   stop(); setIdx(i);
 };
-function setIdx(i){ if (!data) return; idx = Math.max(0, Math.min(data.hourly.time.length-1, i)); $('slider').value = idx; render(); }
+function setIdx(i){ if (!data) return; idx = Math.max(0, Math.min(data.hourly.time.length-1, i)); $('slider').value = $('fsSlider').value = idx; render(); }
 $('slider').oninput = e => { stop(); setIdx(+e.target.value); };
 function stop(){ clearInterval(timer); timer = null; $('play').textContent = '▶'; }
 $('play').onclick = () => {
@@ -550,7 +576,8 @@ function render(){
   const H = data.hourly, i = idx, s = H.time[i];
   const spd = H.wind_speed_10m[i], gust = H.wind_gusts_10m[i], from = H.wind_direction_10m[i], to = (from+180)%360;
 
-  $('when').textContent = dayName(s) + ' · ' + hm(s);
+  $('when').textContent = $('fsWhen').textContent = dayName(s) + ' · ' + hm(s);
+  $('fsWind').textContent = `${Math.round(spd)} mph from ${card(from)} · gusts ${Math.round(gust)} · ${Math.round(H.temperature_2m[i])}°`;
   [...$('days').children].forEach((b,k)=> b.classList.toggle('on', dayKey(data.daily.time[k]) === dayKey(s)));
 
   $('wspd').innerHTML = `${Math.round(spd)} <small>mph from ${card(from)}</small>`;
@@ -828,12 +855,14 @@ $('bkLoad').onclick = () => {
 
 window.addEventListener('keydown', e => {
   if (!data || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range') return;
+  if (e.key==='Escape') setFull(false);
   if (e.key==='ArrowRight'){ stop(); setIdx(idx+1); } if (e.key==='ArrowLeft'){ stop(); setIdx(idx-1); }
 });
 
 drawSpots();
 drawAcct();
-setPos(pos.lat, pos.lon);
+setPos(pos.lat, pos.lon);   // show the last spot right away…
+locate(true);               // …then jump to where you are
 if (AUTH) syncAll();
 }
 </script>
