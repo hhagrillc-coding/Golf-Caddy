@@ -521,6 +521,13 @@ function locate(quiet){
 }
 $('locBtn').onclick = () => locate(false);
 
+// ---------- keep taps on map buttons/panels from also hitting the map ----------
+for (const id of ['drawBar','fsBar','selBar','layerBtn','fsBtn','drawBtn','coord']){
+  const el = $(id);
+  for (const ev of ['click','dblclick','mousedown','mouseup','touchstart','touchend','pointerdown','pointerup','contextmenu','wheel'])
+    el.addEventListener(ev, e => e.stopPropagation());
+}
+
 // ---------- full-screen map ----------
 function setFull(on){
   $('app').classList.toggle('fs', on);
@@ -582,7 +589,7 @@ $('spots').onchange = () => {
 };
 
 // ---------- hunting areas (drawn boundaries) ----------
-let drawing = false, drawPts = [], editingId = null;
+let drawing = false, drawPts = [], editingId = null, wasFull = false;
 const drawShape = L.polygon([], {color:'#ffc23d', weight:2, dashArray:'6 6', fillOpacity:.12, interactive:false}).addTo(map);
 const drawDots = L.layerGroup().addTo(map);
 const ll = e => { const p = e.target.getLatLng(); return [+p.lat.toFixed(6), +p.lng.toFixed(6)]; };
@@ -611,6 +618,8 @@ function drawPreview(){
   drawText();
 }
 function setDrawing(on, area){
+  if (on && !drawing){ wasFull = $('app').classList.contains('fs'); setFull(true); }
+  if (!on && drawing && !wasFull) setFull(false);
   drawing = on; editingId = area ? area.id : null; drawPts = area ? area.pts.map(p => p.slice()) : []; drawPreview();
   $('drawSave').textContent = area ? 'Save changes' : 'Save area';
   if (area) map.fitBounds(L.latLngBounds(area.pts), {padding:[40,40], maxZoom:17});
@@ -1042,7 +1051,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612120845';
+const APP_VERSION = '202612120849';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
