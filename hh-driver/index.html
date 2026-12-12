@@ -121,8 +121,20 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSe
 
 const AI_ON = false; // photo reading off: drivers type details in; photos are kept as proof
 const KINDS = { ticket: ["🧾","Ticket"], fuel: ["⛽","Fuel"], parts: ["🔧","Parts / repair"], other: ["📎","Other"] };
-const MODE = (window.HH_MODE==="office")?"office":"driver";
-const HOME = MODE==="office"?"office":"today";
+// "office" = office web app, "driver" = driver web app, "auto" = store app: login decides
+const AUTO = window.HH_MODE==="auto";
+const OFFICE_URL = "https://hhagrillc-coding.github.io/Golf-Caddy/hh-office/";
+const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+// Inside the store app, printing and file downloads hand off to the phone's browser
+function needsBrowser(what){
+  if(!NATIVE) return false;
+  if(confirm(what+" opens in your phone's browser. You may need to log in there once. Open it now?")) window.open(OFFICE_URL,"_system");
+  return true;
+}
+let MODE = (window.HH_MODE==="office")?"office":"driver";
+let HOME = MODE==="office"?"office":"today";
+function setMode(m){ MODE=m; HOME = m==="office"?"office":"today";
+  const b=document.getElementById("brand"); if(b) b.textContent = AUTO?"H&H Agri":(m==="office"?"H&H Office":"H&H Driver"); }
 const S = { user:null, member:null, trucks:[], tab:HOME, date:todayStr(), shift:null, uploads:[], thumbs:{}, adminDate:todayStr(), busy:{} };
 
 /* ---------- helpers ---------- */
@@ -198,6 +210,7 @@ async function loadMember(){
   }
   S.member=data;
   if(!S.member) return renderNotListed();
+  if(AUTO){ const want=S.member.role==="admin"?"office":"driver"; if(want!==MODE){ setMode(want); S.tab=HOME; } }
   if(MODE==="office" && S.member.role!=="admin") return renderNotListed("This app is for the office only. Drivers use the H&H Driver app.");
   if(!S.member.approved) return renderPending();
   const t = await sb.from("hh_trucks").select("*").eq("active",true).order("id");
@@ -211,7 +224,7 @@ async function loadMember(){
 function setHeader(){
   const w=document.getElementById("who"); w.replaceChildren();
   if(S.user){
-    w.append(S.member?.display_name || S.user.email || fmtPhone(S.user.phone), h("button",{onclick:async()=>{ await sb.auth.signOut(); S.tab=HOME; }},"Sign out"));
+    w.append(S.member?.display_name || S.user.email || fmtPhone(S.user.phone), h("button",{onclick:async()=>{ await sb.auth.signOut(); if(AUTO) setMode("driver"); S.tab=HOME; }},"Sign out"));
   }
 }
 function toE164(v){
@@ -225,7 +238,7 @@ function fmtPhone(p){
   return d.length===10?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:(p||"");
 }
 function renderAuth(mode){
-  mode = MODE==="office"?"office":"phone";
+  mode = AUTO ? (mode==="office"?"office":"phone") : (MODE==="office"?"office":"phone");
   document.getElementById("nav").classList.add("hide"); setHeader();
   const msg=h("div");
   const fail=err=>{ msg.replaceChildren(h("div",{class:"err"},err?.message||String(err))); };
@@ -239,8 +252,8 @@ function renderAuth(mode){
           const { error } = await sb.auth.signInWithPassword({ email:email.value.trim(), password:pw.value });
           btn.disabled=false; if(error) fail(error); }},
         h("label",{},"Email"),email,h("label",{},"Password"),pw,btn,msg),
-      h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:location.href.split("#")[0]}); toast("If that email has an account, a reset link is on its way. Check spam too."); }},"Forgot password"),
-      h("p",{class:"muted center"},"H&H Agri office. Drivers use the H&H Driver app.")));
+      h("button",{class:"btn alt",onclick:async()=>{ if(!email.value) return toast("Type your email first"); await sb.auth.resetPasswordForEmail(email.value.trim(),{redirectTo:AUTO?OFFICE_URL:location.href.split("#")[0]}); toast("If that email has an account, a reset link is on its way. Check spam too."); }},"Forgot password"),
+      AUTO?h("button",{class:"btn alt",onclick:()=>renderAuth("phone")},"← Driver login"):h("p",{class:"muted center"},"H&H Agri office. Drivers use the H&H Driver app.")));
     return;
   }
   // driver: cell number + 4-digit PIN
@@ -262,7 +275,8 @@ function renderAuth(mode){
     h("div",{class:"card"},
       h("h2",{},"Driver login"),
       h("form",{onsubmit:login},h("label",{},"Cell phone"),phone,h("label",{},"4-digit PIN"),pin,btn), msg),
-    h("p",{class:"muted center"},"Forgot your PIN? Ask the office to reset it."));
+    h("p",{class:"muted center"},"Forgot your PIN? Ask the office to reset it."),
+    AUTO?h("button",{class:"btn alt",onclick:()=>renderAuth("office")},"Office login"):null);
 }
 function driverDigits(v){ const d=String(v||"").replace(/\D/g,"").replace(/^1(?=\d{10}$)/,""); return d.length===10?d:null; }
 function driverEmail(d){ return "driver."+d+"@example.com"; }
@@ -1261,6 +1275,7 @@ function officeDay(s){
 }
 function csvCell(v){ v=v==null?"":String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
 function download(name, rows){
+  if(needsBrowser("Downloading spreadsheets")) return;
   const csv=rows.map(r=>r.map(csvCell).join(",")).join("\n");
   const a=h("a",{href:URL.createObjectURL(new Blob([csv],{type:"text/csv"})),download:name}); document.body.append(a); a.click(); a.remove();
 }
@@ -1529,7 +1544,7 @@ function showInvoice(inv, terms){
   $app().replaceChildren(
     h("div",{class:"card noprint"},
       h("div",{style:"display:flex;justify-content:space-between;align-items:center"},h("b",{},"#"+inv.invoice_number+" · "+money(inv.total)),invStatusPill(inv.status)),
-      h("button",{class:"btn",onclick:()=>{ try{ window.print(); }catch(e){ toast("Use your browser's Share → Print"); } }},"🖨 Print / Save as PDF"),
+      h("button",{class:"btn",onclick:()=>{ if(needsBrowser("Printing invoices")) return; try{ window.print(); }catch(e){ toast("Use your browser's Share → Print"); } }},"🖨 Print / Save as PDF"),
       h("div",{class:"row",style:"margin-top:8px"},
         inv.status!=="sent"&&inv.status!=="paid"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>setStatus("sent")},"Mark sent"):null,
         inv.status!=="paid"?h("button",{class:"btn alt",style:"margin-top:0",onclick:()=>setStatus("paid")},"Mark paid"):null),
@@ -1602,7 +1617,8 @@ function showInstall(){
 const _replace=Element.prototype.replaceChildren;
 document.getElementById("app").replaceChildren=function(...a){ _replace.apply(this,a.flat().filter(x=>x!=null&&x!==false)); setTimeout(showInstall,0); };
 
-if(MODE==="office"){ document.getElementById("brand").textContent="H&H Office"; document.title="H&H Agri Office"; }
+if(AUTO){ setMode("driver"); document.title="H&H Agri"; }
+else if(MODE==="office"){ document.getElementById("brand").textContent="H&H Office"; document.title="H&H Agri Office"; }
 boot();
 </script>
 </body>
