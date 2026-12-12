@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#14281d">
 <title>H&amp;H Agri Driver Log</title>
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="manifest" href="manifest.json">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 <style>
@@ -499,6 +500,22 @@ function exportExpenses(){
   for(const u of S.office.uploads.filter(u=>u.kind!=="ticket")) rows.push([u.work_date,memberName(u.user_id),u.truck,u.kind,u.vendor,u.gallons,u.amount,u.extracted?.category||u.extracted?.fuel_type||"",u.note]);
   download(`HH-Agri-receipts-${S.office.ws}.csv`, rows);
 }
+
+/* ---------- install as app (Android/Chrome) ---------- */
+let installEvt=null;
+if("serviceWorker" in navigator){ window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{})); }
+window.addEventListener("beforeinstallprompt",e=>{ e.preventDefault(); installEvt=e; showInstall(); });
+window.addEventListener("appinstalled",()=>{ installEvt=null; document.getElementById("installBar")?.remove(); toast("Installed – open H&H Driver from your home screen"); });
+function showInstall(){
+  if(!installEvt||document.getElementById("installBar")) return;
+  const bar=h("div",{id:"installBar",class:"card",style:"display:flex;align-items:center;gap:10px;border-color:var(--green2)"},
+    h("div",{style:"flex:1"},h("b",{},"Install H&H Driver"),h("div",{class:"muted"},"Put the app on your home screen.")),
+    h("button",{class:"btn small",onclick:async()=>{ installEvt.prompt(); await installEvt.userChoice.catch(()=>{}); installEvt=null; bar.remove(); }},"Install"),
+    h("button",{class:"btn alt small",onclick:()=>bar.remove()},"✕"));
+  $app().prepend(bar);
+}
+const _replace=Element.prototype.replaceChildren;
+document.getElementById("app").replaceChildren=function(...a){ _replace.apply(this,a); setTimeout(showInstall,0); };
 
 boot();
 </script>
