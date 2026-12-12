@@ -375,10 +375,11 @@ async function openMap(){PL=null;const r=cur();if(!r)return;const h=hole(r);$('#
  if(!MAP){MAP=L.map('mapdiv',{zoomControl:false,attributionControl:true,maxZoom:20});
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:19,attribution:'Imagery © Esri · Course data © OpenStreetMap contributors'}).addTo(MAP);
   MLAYER=L.layerGroup().addTo(MAP);MAP.on('click',e=>mapTap({lat:e.latlng.lat,lon:e.latlng.lng}))}
- setTimeout(()=>{MAP.invalidateSize();fitHole();drawMap()},60)}
+ setTimeout(async()=>{MAP.invalidateSize();fitHole();drawMap();const c=courseOf(r);if(!courseLoc(c)&&!IN_CLAUDE&&await geoCourse(c)){fitHole();drawMap()}},60)}
 function fitHole(){if(PL){plFit();return}const r=cur();if(!r||!MAP)return;const h=hole(r);const c=courseOf(r);const g=greenOf(r,h);const tee=c&&c.teePos&&c.teePos[hk(h)];
- const pts=[];if(gpsOn())pts.push([POS.lat,POS.lon]);else if(tee)pts.push([tee.lat,tee.lon]);if(g)pts.push([g.lat,g.lon]);
- if(pts.length>1)MAP.fitBounds(pts,{padding:[50,50],maxZoom:19});else if(pts.length)MAP.setView(pts[0],18);else if(c&&c.osm&&c.osm.center)MAP.setView(c.osm.center,16);else MAP.setView([34.8,-91.9],7)}
+ const loc=g||courseLoc(c);const here=gpsOn()&&(!loc||yd(POS,loc)<4000);
+ const pts=[];if(here)pts.push([POS.lat,POS.lon]);else if(tee)pts.push([tee.lat,tee.lon]);if(g)pts.push([g.lat,g.lon]);
+ if(pts.length>1)MAP.fitBounds(pts,{padding:[50,50],maxZoom:19});else if(pts.length)MAP.setView(pts[0],18);else if(loc)MAP.setView([loc.lat,loc.lon],16);else MAP.setView([34.8,-91.9],7)}
 function drawMap(){if(PL)return plDraw();if(!MAP)return;const r=cur();if(!r)return;const h=hole(r);const c=courseOf(r);MLAYER.clearLayers();const o=c&&c.osm;
  const poly=(arr,st)=>{for(const p of arr||[])L.polygon(p,{...st,interactive:false}).addTo(MLAYER)};
  if(o){poly(o.fairways,{color:'#8fd18a',weight:1,fillOpacity:.08});poly(o.water,{color:'#5bb8ff',weight:2,fillOpacity:.25});poly(o.bunkers,{color:'#f3e2b3',weight:2,fillOpacity:.35});poly(o.greens,{color:'#7dff9e',weight:2,fillOpacity:.15});
@@ -409,11 +410,24 @@ function mapInfo(){if(PL)return plInfo();const r=cur();const el=$('#mapinfo');if
   <div class="lbl">Tap mode</div><div class="chips">${modes.map(([v,l])=>`<button class="chip ${MMODE===v?'on':''}" data-act="mmode" data-v="${v}">${l}</button>`).join('')}</div>
   ${MMODE==='hazard'?`<div class="chips sec">${HZ.map(t=>`<button class="chip ${HZPICK===t?'on':''}" data-act="hzpick" data-v="${t}">${t}</button>`).join('')}</div>`:''}
   <div class="row sec">${!IN_CLAUDE?`<button class="btn dk" data-act="osm">${c&&c.osm?'Reload':'Load'} course features</button>`:''}${hzOf(c,hk(h)).length?'<button class="btn del" data-act="clearhz">Clear hazards</button>':''}${g?'<button class="btn del" data-act="cleargreen">Clear green</button>':''}<button class="btn" data-act="refit">Recenter</button></div>`}
-async function loadOSM(){let c,ctr;if(PL){c=plBase();const sp=spGet(c,plTee(),hk(plHole()))||{};const m=MAP&&MAP.getCenter();ctr=sp.green||sp.tee||(m&&{lat:m.lat,lon:m.lng})||c.center}else{const r=cur();if(!r)return;c=courseOf(r);const g=greenOf(r,hole(r));ctr=gpsOn()?POS:g||(c.osm&&c.osm.center&&{lat:c.osm.center[0],lon:c.osm.center[1]})}
- if(!ctr){MAPMSG='Stand on the course (GPS on) to load its features.';mapInfo();return}
- MAPMSG='Loading course features…';mapInfo();
+/* where a course is: a mapped green, its saved center, or an earlier OSM load */
+function courseLoc(c){const g=Object.values(c.greens||{}).find(x=>x&&x.lat);if(g)return{lat:g.lat,lon:g.lon};if(c.center)return c.center;if(c.osm&&c.osm.center)return{lat:c.osm.center[0],lon:c.osm.center[1]};return null}
+async function geoCourse(c){if(c.center)return c.center;try{const q=encodeURIComponent((c.name||'')+(c.city?', '+c.city:' golf'));const j=await (await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${q}`,{headers:{Accept:'application/json'}})).json();
+ if(j&&j[0]){c.center={lat:+(+j[0].lat).toFixed(5),lon:+(+j[0].lon).toFixed(5)};changed('c_'+c.id);return c.center}}catch(e){}return null}
+/* Overpass: try a few public servers, then the app's own relay */
+async function ovp(q){const body='data='+encodeURIComponent(q);
+ for(const u of['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter']){
+  const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),20000);
+  try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body,signal:ac.signal});if(r.ok){const j=await r.json();clearTimeout(tm);if(j&&j.elements)return j}}catch(e){}clearTimeout(tm)}
+ if(SB_READY&&AUTH)return await sbRaw('/functions/v1/course-data?ovp=1',{method:'POST',body:JSON.stringify({q})});
+ throw new Error('overpass')}
+async function loadOSM(){let c,ctr,far=false;MAPMSG='Loading course features…';mapInfo();
+ if(PL){c=plBase();const sp=spGet(c,plTee(),hk(plHole()))||{};const m=MAP&&MAP.getCenter();ctr=sp.green||sp.tee||courseLoc(c)||(m&&{lat:m.lat,lon:m.lng})}
+ else{const r=cur();if(!r)return;c=courseOf(r);const g=greenOf(r,hole(r));let known=g||courseLoc(c);if(!known&&!IN_CLAUDE)known=await geoCourse(c);
+  if(gpsOn()&&(!known||yd(POS,known)<4000))ctr=POS;else{ctr=known;far=gpsOn()&&!!known}}
+ if(!ctr){MAPMSG='Couldn’t find where this course is. Open Plan shots on the map from the Courses tab and drag to it, or load features when you’re on the course.';mapInfo();return}
  try{const q=`[out:json][timeout:25];(way["golf"](around:2500,${ctr.lat.toFixed(5)},${ctr.lon.toFixed(5)});way["natural"="water"](around:2500,${ctr.lat.toFixed(5)},${ctr.lon.toFixed(5)}););out geom;`;
-  const j=await (await fetch('https://overpass-api.de/api/interpreter',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)})).json();
+  const j=await ovp(q);
   const o={greens:[],bunkers:[],water:[],fairways:[],holes:[],center:[+ctr.lat.toFixed(5),+ctr.lon.toFixed(5)],at:now()};
   for(const el of j.elements||[]){if(!el.geometry)continue;const t=el.tags||{};const pts=el.geometry.map(p=>[+p.lat.toFixed(6),+p.lon.toFixed(6)]);const gk=t.golf;
    if(gk==='green')o.greens.push(pts);else if(gk==='bunker')o.bunkers.push(pts);else if(gk==='fairway')o.fairways.push(pts);else if(gk==='water_hazard'||gk==='lateral_water_hazard'||t.natural==='water')o.water.push(pts);
@@ -427,8 +441,8 @@ async function loadOSM(){let c,ctr;if(PL){c=plBase();const sp=spGet(c,plTee(),hk
     let mn=1e9,mx=-1e9,fp=null,bp=null;for(const q2 of best){const pr=((q2[1]-ce.lon)*k*vx+(q2[0]-ce.lat)*vy)/vl;if(pr<mn){mn=pr;fp=q2}if(pr>mx){mx=pr;bp=q2}}
     c.greens[ho.n]={lat:ce.lat,lon:ce.lon,front:{lat:fp[0],lon:fp[1]},back:{lat:bp[0],lon:bp[1]},src:'osm'};filled++}}
   changed('c_'+c.id);const n=o.greens.length+o.bunkers.length+o.water.length;
-  MAPMSG=n?`Loaded ${o.greens.length} greens, ${o.bunkers.length} bunkers, ${o.water.length} water areas${filled?`; set front/center/back on ${filled} holes`:''}. Check them against what you see.`:'This course isn’t mapped in OpenStreetMap yet — mark greens and hazards by tapping.';
- }catch(e){MAPMSG='Couldn’t reach the course map service. Try again with better signal.'}
+  MAPMSG=n?`Loaded ${o.greens.length} greens, ${o.bunkers.length} bunkers, ${o.water.length} water areas${filled?`; set front/center/back on ${filled} holes`:''}. Check them against what you see.${far?' (You’re away from the course, so I loaded them around the course itself.)':''}`:'This course isn’t mapped in OpenStreetMap yet — mark greens and hazards by tapping.';
+ }catch(e){MAPMSG='The course map service is busy right now. Wait a minute and tap Load course features again — or tap the green and hazards in yourself.'}
  fitHole();drawMap();mapInfo()}
 
 /* ---------- history ---------- */
