@@ -981,7 +981,11 @@ async function checkUpdate(){
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
     if (!r.ok) return;
     const m = (await r.text()).match(/const APP_VERSION = '(\d+)'/);
-    if (m && m[1] !== APP_VERSION){ await fetch(location.pathname, {cache:'reload'}).catch(()=>{}); location.reload(); }
+    if (!m || m[1] === APP_VERSION) return;
+    let tried = ''; try { tried = sessionStorage.getItem('hw_upd') || ''; } catch(e){}
+    if (tried === m[1]) return;                       // only one reload try per new version
+    try { sessionStorage.setItem('hw_upd', m[1]); } catch(e){}
+    location.replace(location.pathname + '?v=' + m[1]);   // versioned address skips stale copies
   } catch(e){}
 }
 if (location.protocol.startsWith('http')){ checkUpdate(); document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); }); }
