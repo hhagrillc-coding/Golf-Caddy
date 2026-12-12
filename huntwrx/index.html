@@ -57,7 +57,11 @@ header h1 b{color:var(--orange)}
 #drawBar .acts button{flex:1}
 .alb{background:#ffc23dd9;color:#1b1f17;font-weight:700;border:0;border-radius:6px;padding:1px 6px;box-shadow:none}
 .alb::before{display:none}
-.vx{width:14px;height:14px;border-radius:50%;background:#ffc23d;border:2px solid #1b1f17}
+.vx{width:30px;height:30px;display:grid;place-items:center}
+.vx::after{content:'';width:16px;height:16px;border-radius:50%;background:#ffc23d;border:3px solid #1b1f17;box-shadow:0 0 0 2px #ffc23d88}
+.vx.first::after{background:#ff6a13}
+.mid{width:26px;height:26px;display:grid;place-items:center}
+.mid::after{content:'+';width:16px;height:16px;border-radius:50%;background:#1b1f17cc;border:2px solid #ffc23d;color:#ffc23d;font:700 13px/12px system-ui;text-align:center}
 #app.fs{grid-template-rows:minmax(0,1fr)}
 #app.fs>header,#app.fs>#sheet{display:none}
 #app.fs #layerBtn{top:calc(env(safe-area-inset-top) + 10px)}
@@ -542,18 +546,38 @@ $('spots').onchange = () => {
 };
 
 // ---------- hunting areas (drawn boundaries) ----------
-let drawing = false, drawPts = [];
+let drawing = false, drawPts = [], editingId = null;
 const drawShape = L.polygon([], {color:'#ffc23d', weight:2, dashArray:'6 6', fillOpacity:.12, interactive:false}).addTo(map);
 const drawDots = L.layerGroup().addTo(map);
+const ll = e => { const p = e.target.getLatLng(); return [+p.lat.toFixed(6), +p.lng.toFixed(6)]; };
+function drawText(){
+  $('drawTxt').textContent = drawPts.length < 3
+    ? `Tap the map to add corners (${drawPts.length} so far, need 3+). Drag any corner to move it.`
+    : `${drawPts.length} corners · about ${acres(drawPts).toFixed(1)} acres. Drag a corner to adjust, drag a + to add one in between.`;
+  $('drawDone').disabled = drawPts.length < 3;
+}
 function drawPreview(){
   drawShape.setLatLngs(drawPts);
   drawDots.clearLayers();
-  drawPts.forEach(p => drawDots.addLayer(L.marker(p, {interactive:false, icon:L.divIcon({className:'', html:'<div class="vx"></div>', iconSize:[14,14], iconAnchor:[7,7]})})));
-  $('drawTxt').textContent = drawPts.length < 3 ? `Tap the map at each corner of the area (${drawPts.length} so far, need 3+).` : `${drawPts.length} corners · about ${acres(drawPts).toFixed(1)} acres. Keep tapping or hit Done.`;
-  $('drawDone').disabled = drawPts.length < 3;
+  // in-between handles: drag one to add a corner on that edge
+  const edges = drawPts.length >= 3 ? drawPts.length : drawPts.length - 1;
+  for (let i = 0; i < edges; i++){
+    const a = drawPts[i], b = drawPts[(i+1) % drawPts.length];
+    drawDots.addLayer(L.marker([(a[0]+b[0])/2, (a[1]+b[1])/2], {draggable:true, icon:L.divIcon({className:'', html:'<div class="mid"></div>', iconSize:[26,26], iconAnchor:[13,13]})})
+      .on('dragend', e => { drawPts.splice(i+1, 0, ll(e)); drawPreview(); })
+      .on('click', e => { drawPts.splice(i+1, 0, ll(e)); drawPreview(); }));
+  }
+  // corners: drag to move
+  drawPts.forEach((p, i) => drawDots.addLayer(
+    L.marker(p, {draggable:true, zIndexOffset:500, icon:L.divIcon({className:'', html:`<div class="vx${i===0?' first':''}"></div>`, iconSize:[30,30], iconAnchor:[15,15]})})
+      .on('drag', e => { drawPts[i] = ll(e); drawShape.setLatLngs(drawPts); drawText(); })
+      .on('dragend', e => { drawPts[i] = ll(e); drawPreview(); })));
+  drawText();
 }
-function setDrawing(on){
-  drawing = on; drawPts = []; drawPreview();
+function setDrawing(on, area){
+  drawing = on; editingId = area ? area.id : null; drawPts = area ? area.pts.map(p => p.slice()) : []; drawPreview();
+  $('drawSave').textContent = area ? 'Save changes' : 'Save area';
+  if (area) map.fitBounds(L.latLngBounds(area.pts), {padding:[40,40], maxZoom:17});
   $('app').classList.toggle('drawing', on);
   $('drawStep1').hidden = false; $('drawStep2').hidden = true;
   if (on){ cone.setLatLngs([]); arrows.clearLayers(); } else render();
@@ -561,11 +585,17 @@ function setDrawing(on){
 $('drawBtn').onclick = () => setDrawing(true);
 $('drawCancel').onclick = () => setDrawing(false);
 $('drawUndo').onclick = () => { drawPts.pop(); drawPreview(); };
-$('drawDone').onclick = () => { if (drawPts.length < 3) return; $('drawStep1').hidden = true; $('drawStep2').hidden = false; $('drawName').value = ''; $('drawName').focus(); };
+$('drawDone').onclick = () => {
+  if (drawPts.length < 3) return;
+  $('drawStep1').hidden = true; $('drawStep2').hidden = false;
+  const ed = areas.find(a => a.id === editingId); $('drawName').value = ed ? ed.name : ''; if (!ed) $('drawName').focus();
+};
 $('drawBack').onclick = () => { $('drawStep1').hidden = false; $('drawStep2').hidden = true; };
 $('drawSave').onclick = () => {
-  const a = {id:uid(), name:$('drawName').value.trim() || ('Area ' + (areas.length + 1)), pts:drawPts.slice()};
-  areas.push(a); saveAreas(a); setDrawing(false); drawAreas(); drawSpots();
+  let a = areas.find(x => x.id === editingId);
+  if (a){ a.pts = drawPts.slice(); a.name = $('drawName').value.trim() || a.name; }
+  else { a = {id:uid(), name:$('drawName').value.trim() || ('Area ' + (areas.length + 1)), pts:drawPts.slice()}; areas.push(a); }
+  saveAreas(a); setDrawing(false); drawAreas(); drawSpots();
   $('spots').value = 'a:' + a.id; showArea(a);
 };
 function acres(pts){
@@ -599,7 +629,7 @@ function drawAreas(){
   L2.innerHTML = areas.length ? areas.map(a => {
     const n = stands.filter(s => inside([s.lat, s.lon], a.pts)).length;
     return `<div class="st" data-aid="${esc(a.id)}"><header><h3>${esc(a.name)}</h3><span class="mute" style="font-size:13px">${acres(a.pts).toFixed(0)} ac · ${n} stand${n===1?'':'s'}</span></header>
-      <div class="acts"><button class="ib" data-aa="show">Show on map</button><button class="ib" data-aa="ren">Rename</button><button class="ib" data-aa="del" style="color:var(--bad)">Delete</button></div>
+      <div class="acts"><button class="ib" data-aa="show">Show on map</button><button class="ib" data-aa="edit">Edit shape</button><button class="ib" data-aa="ren">Rename</button><button class="ib" data-aa="del" style="color:var(--bad)">Delete</button></div>
       <div class="ed" data-ren><input class="inp" value="${esc(a.name)}" data-af="name"></div></div>`;
   }).join('') : '<p class="mute" style="margin:0;font-size:14px">No areas yet. Tap ✎ Draw area on the map, then tap the corners of your club or lease.</p>';
 }
@@ -607,6 +637,7 @@ $('areaList').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const box = b.closest('[data-aid]'), a = areas.find(x => x.id === box.dataset.aid); if (!a) return;
   if (b.dataset.aa === 'show'){ $('spots').value = 'a:' + a.id; showArea(a); }
+  if (b.dataset.aa === 'edit'){ setDrawing(true, a); }
   if (b.dataset.aa === 'ren'){ box.querySelector('[data-ren]').classList.toggle('on'); box.querySelector('[data-af]').focus(); }
   if (b.dataset.aa === 'del'){
     if (b.dataset.sure){ areas = areas.filter(x => x !== a); kill('a_' + a.id); saveAreas(); drawAreas(); drawSpots(); }
@@ -975,7 +1006,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612120801';
+const APP_VERSION = '202612120808';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
