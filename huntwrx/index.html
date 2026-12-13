@@ -221,6 +221,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   .rose span{display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute);text-align:center}
   .best{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;font-size:14px}
   .best b{color:var(--good)}
+  .gtag{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:#3a4234;color:var(--ink);vertical-align:middle;font-family:Barlow,sans-serif}
   </style>
   <div class="pane" id="p-st">
     <div class="nudge" data-nudge hidden><span>Create a profile so your stands save to your account.</span><button class="ib or" data-go="me">Set up</button></div>
@@ -302,6 +303,8 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
         <label>When<input class="inp" type="datetime-local" id="lWhen"></label>
         <label>Stand<select class="inp" id="lStand"></select></label>
       </div>
+      <div id="lShareRow" style="display:none"><label>Who can see this entry<select class="inp" id="lShare"></select></label>
+      </div>
       <div class="row3">
         <label>Bucks<input class="inp" type="number" min="0" inputmode="numeric" id="lBucks" value="0"></label>
         <label>Does<input class="inp" type="number" min="0" inputmode="numeric" id="lDoes" value="0"></label>
@@ -312,6 +315,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
       <span class="mute" id="lMsg" style="font-size:13px"></span>
     </form>
 
+    <div id="lFilterRow" style="display:none;margin-top:12px"><select class="inp" id="lFilter" aria-label="Whose entries"></select></div>
     <h2>Patterns <small id="patN"></small></h2>
     <div class="pat" id="patterns"></div>
 
@@ -345,6 +349,7 @@ body.locked{overflow:hidden}
 .adm{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}
 .adm h3{font-size:16px!important;margin:6px 0 0}
 .adm .row{display:grid;grid-template-columns:minmax(0,1fr) 7.5em;gap:6px}
+.grp{border:1px solid var(--line);border-radius:10px;padding:4px 8px 8px;background:var(--panel)}
 .adm .made{display:grid;gap:6px;background:var(--panel);border:1px solid var(--orange);border-radius:10px;padding:8px}
 .adm .made b{font-size:24px;letter-spacing:1px;color:var(--orange);font-family:"Barlow Condensed",sans-serif}
 .arow{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0;font-size:14px}
@@ -384,10 +389,24 @@ let pos = store.get('hw_last', {lat:34.5, lon:-91.55});
 let stands = store.get('hw_spots', []).map(s => ({...s, id:s.id||uid(), deer:s.deer||[], notes:s.notes||''}));
 let log = store.get('hw_log', []);
 let data = null, idx = 0, timer = null, openEd = null;
-const saveStands = (...changed) => { changed.forEach(st => { st.at = Date.now(); touch('s_' + st.id); }); store.set('hw_spots', stands); };
+// sync keys: 's_<id>' for my own items, 'G:<group id>:s_<id>' for items shared to a group
+const keyOf = (it, t) => (it.g ? `G:${it.g}:` : '') + t + '_' + it.id;
+const splitKey = k => k.startsWith('G:') ? {g:k.slice(2, k.indexOf(':', 2)), raw:k.slice(k.indexOf(':', 2) + 1)} : {g:null, raw:k};
+let GROUPS = store.get('hw_groups', []);            // [{group_id, name, my_role, members:[{user_id, username, role}]}]
+const gname = g => (GROUPS.find(x => x.group_id === g) || {}).name || 'Shared group';
+// move an item between "just me" and a group: old copy gets a delete marker, new copy is uploaded
+const shareSel = (cur, attrs) => `<select class="inp" ${attrs}><option value="">Just me</option>${GROUPS.map(x => `<option value="${esc(x.group_id)}" ${x.group_id===cur?'selected':''}>Shared: ${esc(x.name)}</option>`).join('')}</select>`;
+const groupTag = it => it.g ? `<span class="gtag">${esc(gname(it.g))}</span>` : '';
+function setHome(it, t, g){
+  if ((it.g || null) === (g || null)) return;
+  kill(keyOf(it, t));
+  if (g) it.g = g; else delete it.g;
+  it.at = Date.now(); touch(keyOf(it, t));
+}
+const saveStands = (...changed) => { changed.forEach(st => { st.at = Date.now(); touch(keyOf(st, 's')); }); store.set('hw_spots', stands); };
 let areas = store.get('hw_areas', []);
-const saveAreas = (...changed) => { changed.forEach(a => { a.at = Date.now(); touch('a_' + a.id); }); store.set('hw_areas', areas); };
-const saveLog = (...changed) => { changed.forEach(e => { e.at = Date.now(); touch('l_' + e.id); }); store.set('hw_log', log); };
+const saveAreas = (...changed) => { changed.forEach(a => { a.at = Date.now(); touch(keyOf(a, 'a')); }); store.set('hw_areas', areas); };
+const saveLog = (...changed) => { changed.forEach(e => { e.at = Date.now(); touch(keyOf(e, 'l')); }); store.set('hw_log', log); };
 store.set('hw_spots', stands);
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
 
@@ -414,26 +433,48 @@ async function sb(path, opt = {}, auth = true){
   if (!r.ok) throw Object.assign(new Error((j && (j.msg || j.error_description || j.message || j.error)) || ('Error ' + r.status)), {status:r.status});
   return j;
 }
-const listFor = k => k[0] === 's' ? stands : k[0] === 'a' ? areas : log;
-const itemFor = k => listFor(k).find(x => x.id === k.slice(2));
+const listFor = k => { const r = splitKey(k).raw; return r[0] === 's' ? stands : r[0] === 'a' ? areas : log; };
+const itemFor = k => { const {g, raw} = splitKey(k); return listFor(k).find(x => x.id === raw.slice(2) && (x.g || null) === g); };
 function setSync(k, t){ syncState = {k, t}; drawAcct(); }
 const tableMissing = e => e.status === 404 || /huntwrx_data|schema cache|does not exist/i.test(e.message);
-async function pull(){
-  const rows = await sb(SB.table + '?select=key,json,at') || [];
-  const rem = {}; let got = false;
+async function loadGroups(){
+  const rows = await sb('/rest/v1/rpc/huntwrx_my_groups', {method:'POST', body:'{}'});
+  GROUPS = (rows || []).map(r => ({...r, members:r.members || []}));
+  store.set('hw_groups', GROUPS);
+  return GROUPS;
+}
+function mergeRows(rows, g, rem){
+  let got = false;
   for (const r of rows){
-    rem[r.key] = r; let o; try { o = JSON.parse(r.json); } catch(e){ continue; }
-    const it = itemFor(r.key), localAt = it ? (it.at||0) : (dead[r.key]||0);
+    const k = (g ? `G:${g}:` : '') + r.key;
+    rem[k] = r; let o; try { o = JSON.parse(r.json); } catch(e){ continue; }
+    const it = itemFor(k), localAt = it ? (it.at||0) : (dead[k]||0);
     if ((r.at||0) <= localAt) continue;
-    const list = listFor(r.key);
-    const i = list.findIndex(x => x.id === r.key.slice(2));
-    if (o.deleted){ if (i >= 0) list.splice(i,1); dead[r.key] = r.at; }
-    else { if (i >= 0) list[i] = o; else list.push(o); delete dead[r.key]; }
+    const list = listFor(k), id = r.key.slice(2);
+    const i = list.findIndex(x => x.id === id && (x.g || null) === g);
+    if (o.deleted){ if (i >= 0) list.splice(i,1); dead[k] = r.at; }
+    else {
+      if (g) o.g = g; else delete o.g;
+      if (i >= 0) list[i] = o; else { const j = list.findIndex(x => x.id === id); if (j >= 0 && !dirty.has(keyOf(list[j], r.key[0]))) list.splice(j, 1); list.push(o); }
+      delete dead[k];
+    }
     got = true;
   }
-  for (const it of stands) if (!rem['s_'+it.id] || (it.at||0) > rem['s_'+it.id].at) dirty.add('s_'+it.id);
-  for (const it of areas) if (!rem['a_'+it.id] || (it.at||0) > rem['a_'+it.id].at) dirty.add('a_'+it.id);
-  for (const it of log) if (!rem['l_'+it.id] || (it.at||0) > rem['l_'+it.id].at) dirty.add('l_'+it.id);
+  return got;
+}
+async function pull(){
+  const rem = {};
+  let got = mergeRows(await sb(SB.table + '?select=key,json,at') || [], null, rem);
+  let groupsOk = true;
+  try { await loadGroups(); } catch(e){ groupsOk = false; }
+  const ids = GROUPS.map(x => x.group_id);
+  if (groupsOk && ids.length){
+    const rows = await sb('/rest/v1/huntwrx_group_items?select=group_id,key,json,at&group_id=in.(' + ids.join(',') + ')') || [];
+    for (const g of ids) if (mergeRows(rows.filter(r => r.group_id === g), g, rem)) got = true;
+  }
+  // shared items from groups I'm no longer in go away on this phone
+  if (groupsOk) for (const list of [stands, areas, log]) for (let i = list.length - 1; i >= 0; i--) if (list[i].g && !ids.includes(list[i].g)){ list.splice(i, 1); got = true; }
+  for (const [list, t] of [[stands,'s'], [areas,'a'], [log,'l']]) for (const it of list){ const k = keyOf(it, t); if (!rem[k] || (it.at||0) > rem[k].at) dirty.add(k); }
   for (const k in dead) if (!rem[k] || dead[k] > rem[k].at) dirty.add(k);
   if (got){ log.sort((a,b)=>b.ts-a.ts); store.set('hw_spots', stands); store.set('hw_areas', areas); store.set('hw_log', log); store.set('hw_dead', dead); drawSpots(); drawAreas(); render(); drawLog(); }
   store.set('hw_dirty', [...dirty]);
@@ -443,13 +484,15 @@ async function flush(){
   if (flushing) return flushing;
   flushing = (async () => {
     try {
-      const keys = [...dirty];
-      if (keys.length){
-        const rows = keys.map(k => { const it = itemFor(k); if (it && !it.at) it.at = Date.now();
-          return {user_id:AUTH.id, key:k, json:JSON.stringify(it || {deleted:true}), at: it ? it.at : (dead[k] || Date.now())}; });
-        await sb(SB.table + '?on_conflict=user_id,key', {method:'POST', headers:{Prefer:'resolution=merge-duplicates,return=minimal'}, body:JSON.stringify(rows)});
-        keys.forEach(k => dirty.delete(k)); store.set('hw_dirty', [...dirty]);
-      }
+      const ids = GROUPS.map(x => x.group_id);
+      const keys = [...dirty].filter(k => { const g = splitKey(k).g; if (g && !ids.includes(g)){ dirty.delete(k); return false; } return true; });
+      const row = k => { const it = itemFor(k); if (it && !it.at) it.at = Date.now();
+        const o = it ? {...it} : {deleted:true}; delete o.g;
+        return {json:JSON.stringify(o), at: it ? it.at : (dead[k] || Date.now())}; };
+      const mine = keys.filter(k => !splitKey(k).g), shared = keys.filter(k => splitKey(k).g);
+      if (mine.length) await sb(SB.table + '?on_conflict=user_id,key', {method:'POST', headers:{Prefer:'resolution=merge-duplicates,return=minimal'}, body:JSON.stringify(mine.map(k => ({user_id:AUTH.id, key:k, ...row(k)})))});
+      if (shared.length) await sb('/rest/v1/huntwrx_group_items?on_conflict=group_id,key', {method:'POST', headers:{Prefer:'resolution=merge-duplicates,return=minimal'}, body:JSON.stringify(shared.map(k => { const {g, raw} = splitKey(k); return {group_id:g, key:raw, ...row(k)}; }))});
+      keys.forEach(k => dirty.delete(k)); store.set('hw_dirty', [...dirty]);
       lastSync = Date.now(); setSync('ok', 'Everything is saved to your account');
       return true;
     } catch(e){
@@ -541,8 +584,37 @@ async function logOut(){
   if (!ok && dirty.size && !logoutSure){ logoutSure = true; amsg = `${dirty.size} change(s) haven't reached your account. Tap Log out again to log out anyway and lose them on this phone.`; return drawAcct(); }
   try { await sb('/auth/v1/logout', {method:'POST'}); } catch(e){}
   AUTH = null; saveAuth(); MEMBER = null;
-  ['hw_spots','hw_areas','hw_log','hw_dead','hw_dirty','hw_member'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
+  ['hw_spots','hw_areas','hw_log','hw_dead','hw_dirty','hw_member','hw_groups'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
   location.reload();
+}
+
+// ---------- hunting groups ----------
+let gx = {msg:'', busy:false, ok:false};
+function groupsHtml(){
+  return `<div class="adm"><h3>Hunting groups</h3>
+    <span class="mute" style="font-size:13px">Share stands, areas and log entries with your hunting buddies. Everyone keeps their own login; only what you mark "Shared" is shared.</span>
+    ${GROUPS.map(g => `<div class="grp" data-g="${esc(g.group_id)}">
+      <div class="arow"><span><b>${esc(g.name)}</b><small>${g.my_role === 'owner' ? 'You own this group' : 'Member'} · ${g.members.length} ${g.members.length===1?'person':'people'}</small></span>
+        ${g.my_role === 'owner' ? `<button class="ib" data-gdel style="color:var(--bad)">Delete group</button>` : `<button class="ib" data-gleave>Leave</button>`}</div>
+      ${g.members.map(m => `<div class="arow" style="padding-left:12px"><span>@${esc(m.username || 'unknown')}${m.role === 'owner' ? ' · owner' : ''}</span>${g.my_role === 'owner' && m.role !== 'owner' ? `<button class="ib" data-gkick="${esc(m.user_id)}" style="color:var(--bad)">Remove</button>` : ''}</div>`).join('')}
+      ${g.my_role === 'owner' ? `<div class="row" style="margin-top:6px"><input class="inp" data-gadd-name placeholder="Their HuntWrx username" autocapitalize="none"><button class="ib or" data-gadd>Add</button></div>` : ''}
+    </div>`).join('')}
+    <div class="row"><input class="inp" id="gNewName" placeholder="New group, e.g. Big Creek Hunting Club" maxlength="60"><button class="ib or" id="gCreate" ${gx.busy?'disabled':''}>Create</button></div>
+    ${gx.msg ? `<span class="sync ${gx.ok?'ok':'warn'}">${esc(gx.msg)}</span>` : ''}
+    <span class="mute" style="font-size:12px">To add someone, they need to have joined HuntWrx (with an invite code) first. Then add them by their username.</span>
+  </div>`;
+}
+async function groupClick(b){
+  const box = b.closest('[data-g]'), g = box && box.dataset.g;
+  const run = async (fn, ok) => { gx.busy = true; gx.msg = ''; drawAcct(); try { await fn(); gx.msg = ok || ''; gx.ok = true; } catch(e){ gx.msg = e.message; gx.ok = false; } gx.busy = false; try { await loadGroups(); } catch(e){} drawAcct(); syncAll(); };
+  if (b.id === 'gCreate'){ const name = $('gNewName').value.trim(); if (!name){ gx.msg = 'Give the group a name.'; gx.ok = false; return drawAcct(); }
+    $('gNewName').value = ''; return run(() => sb('/rest/v1/rpc/huntwrx_create_group', {method:'POST', body:JSON.stringify({p_name:name})}), `Created ${name}. Add people by username below it.`); }
+  if (b.dataset.gadd !== undefined){ const u = box.querySelector('[data-gadd-name]').value.trim(); if (!u) return;
+    return run(() => sb('/rest/v1/rpc/huntwrx_group_add', {method:'POST', body:JSON.stringify({p_group:g, p_username:u})}), `Added @${u.replace(/^@/,'')}.`); }
+  const sure = () => { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = 'Sure?'; return false; };
+  if (b.dataset.gkick && sure()) return run(() => sb('/rest/v1/rpc/huntwrx_group_remove', {method:'POST', body:JSON.stringify({p_group:g, p_user:b.dataset.gkick})}));
+  if (b.dataset.gleave !== undefined && sure()) return run(() => sb('/rest/v1/rpc/huntwrx_group_remove', {method:'POST', body:JSON.stringify({p_group:g, p_user:AUTH.id})}), 'You left the group.');
+  if (b.dataset.gdel !== undefined && sure()) return run(() => sb('/rest/v1/rpc/huntwrx_group_delete', {method:'POST', body:JSON.stringify({p_group:g})}), 'Group deleted. Its shared stands, areas and entries are gone for everyone.');
 }
 
 // ---------- admin: invite codes and members ----------
@@ -619,6 +691,7 @@ function drawAcctInner(){
       <span class="mute" style="font-size:14px">${nS} stand${nS===1?'':'s'} · ${nL} log entr${nL===1?'y':'ies'}. Saved to your account, so they come back after you close the app, clear Safari or switch phones.</span>
       <div class="acts"><button class="ib or" id="aSync">Sync now</button><button class="ib" id="aOut">Log out</button></div>
       ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}
+      ${groupsHtml()}
       ${isAdmin() ? adminHtml() : ''}`;
     return;
   }
@@ -650,6 +723,7 @@ for (const id of ['acct','gateBox']){
     if (b.id === 'aSync') syncAll();
     if (b.id === 'aOut') logOut();
     if (b.id.startsWith('adm') || b.dataset.revoke || b.dataset.remove) adminClick(b);
+    if (b.id === 'gCreate' || b.dataset.gadd !== undefined || b.dataset.gkick || b.dataset.gleave !== undefined || b.dataset.gdel !== undefined) groupClick(b);
   });
   $(id).addEventListener('submit', e => { e.preventDefault(); if (AUTH && !isMember()) redeem(); else amode === 'signup' ? signUp() : logIn(); });
 }
@@ -781,8 +855,8 @@ $('selDel').onclick = () => {
   const sel = selected(); if (!sel) return;
   const b = $('selDel');
   if (!b.dataset.sure){ b.dataset.sure = 1; b.textContent = 'Sure?'; return; }
-  if (sel.kind === 'area'){ areas = areas.filter(x => x !== sel.it); kill('a_' + sel.it.id); saveAreas(); }
-  else { stands = stands.filter(x => x !== sel.it); kill('s_' + sel.it.id); saveStands(); }
+  if (sel.kind === 'area'){ areas = areas.filter(x => x !== sel.it); kill(keyOf(sel.it, 'a')); saveAreas(); }
+  else { stands = stands.filter(x => x !== sel.it); kill(keyOf(sel.it, 's')); saveStands(); }
   $('spots').value = ''; drawSpots(); drawAreas(); render(); drawSel();
 };
 $('spots').onchange = () => {
@@ -877,9 +951,10 @@ function drawAreas(){
   const L2 = $('areaList');
   L2.innerHTML = areas.length ? areas.map(a => {
     const n = stands.filter(s => inside([s.lat, s.lon], a.pts)).length;
-    return `<div class="st" data-aid="${esc(a.id)}"><header><h3>${esc(a.name)}</h3><span class="mute" style="font-size:13px">${acres(a.pts).toFixed(0)} ac · ${n} stand${n===1?'':'s'}</span></header>
+    return `<div class="st" data-aid="${esc(a.id)}"><header><h3>${esc(a.name)} ${groupTag(a)}</h3><span class="mute" style="font-size:13px">${acres(a.pts).toFixed(0)} ac · ${n} stand${n===1?'':'s'}</span></header>
       <div class="acts"><button class="ib" data-aa="show">Show on map</button><button class="ib" data-aa="edit">Edit shape</button><button class="ib" data-aa="ren">Rename</button><button class="ib" data-aa="del" style="color:var(--bad)">Delete</button></div>
-      <div class="ed" data-ren><input class="inp" value="${esc(a.name)}" data-af="name"></div></div>`;
+      <div class="ed" data-ren><input class="inp" value="${esc(a.name)}" data-af="name"></div>
+      ${GROUPS.length ? `<label class="mute" style="font-size:12px;display:grid;gap:3px;margin-top:6px">Who can see this area${shareSel(a.g, 'data-share="a"')}</label>` : ''}</div>`;
   }).join('') : '<p class="mute" style="margin:0;font-size:14px">No areas yet. Tap ✎ Draw area on the map, then tap the corners of your club or lease.</p>';
 }
 $('areaList').onclick = e => {
@@ -889,11 +964,12 @@ $('areaList').onclick = e => {
   if (b.dataset.aa === 'edit'){ setDrawing(true, a); }
   if (b.dataset.aa === 'ren'){ box.querySelector('[data-ren]').classList.toggle('on'); box.querySelector('[data-af]').focus(); }
   if (b.dataset.aa === 'del'){
-    if (b.dataset.sure){ areas = areas.filter(x => x !== a); kill('a_' + a.id); saveAreas(); drawAreas(); drawSpots(); }
+    if (b.dataset.sure){ areas = areas.filter(x => x !== a); kill(keyOf(a, 'a')); saveAreas(); drawAreas(); drawSpots(); }
     else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
   }
 };
 $('areaList').onchange = e => {
+  if (e.target.dataset.share){ const a = areas.find(x => x.id === e.target.closest('[data-aid]').dataset.aid); setHome(a, 'a', e.target.value); saveAreas(); drawAreas(); drawSpots(); return; }
   if (e.target.dataset.af !== 'name') return;
   const a = areas.find(x => x.id === e.target.closest('[data-aid]').dataset.aid);
   const v = e.target.value.trim(); if (!a || !v) return;
@@ -1159,7 +1235,7 @@ function drawStands(){
     const goodHrs = hrs.filter(k => verdict(st, H.wind_direction_10m[k], H.wind_speed_10m[k]).k==='good');
     const rose = [7,0,1,6,-1,2,5,4,3].map(n => n<0 ? `<span>Deer come from</span>` : `<button type="button" data-b="${n*45}" class="${st.deer.includes(n*45)?'on':''}">${D8[n]}</button>`).join('');
     return `<div class="st" data-id="${esc(st.id)}">
-      <header><h3>${esc(st.name)}</h3><span class="verdict v-${v.k}">${v.t}</span></header>
+      <header><h3>${esc(st.name)} ${groupTag(st)}</h3><span class="verdict v-${v.k}">${v.t}</span></header>
       ${v.why ? `<p>${esc(v.why)}</p>` : ''}
       ${st.deer.length ? `<div class="dots" style="grid-template-columns:repeat(${hrs.length},minmax(0,1fr))">${dots}</div><div class="dl"><span>${hm(H.time[hrs[0]])}</span><span>${goodHrs.length} good hrs</span><span>${hm(H.time[hrs[hrs.length-1]])}</span></div>` : ''}
       ${st.notes ? `<p>${esc(st.notes)}</p>` : ''}
@@ -1168,6 +1244,7 @@ function drawStands(){
         <div class="rose">${rose}</div>
         <input class="inp" data-f="name" value="${esc(st.name)}" placeholder="Name" style="margin-bottom:6px">
         <input class="inp" data-f="notes" value="${esc(st.notes)}" placeholder="Approach / notes, e.g. walk in along the creek">
+        ${GROUPS.length ? `<label class="mute" style="font-size:12px;display:grid;gap:3px;margin-top:6px">Who can see this stand${shareSel(st.g, 'data-share="s"')}</label>` : ''}
         <div class="acts"><button class="ib" data-a="move">Move stand to pin</button></div>
       </div></div>`;
   }).join('');
@@ -1186,11 +1263,12 @@ $('standList').onclick = e => {
   if (a === 'ed'){ openEd = openEd === st.id ? null : st.id; render(); }
   if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(st); render(); drawAreas(); }
   if (a === 'del'){
-    if (b.dataset.sure){ stands = stands.filter(s => s !== st); kill('s_' + st.id); saveStands(); drawSpots(); render(); drawAreas(); }
+    if (b.dataset.sure){ stands = stands.filter(s => s !== st); kill(keyOf(st, 's')); saveStands(); drawSpots(); render(); drawAreas(); }
     else { b.dataset.sure = 1; b.textContent = 'Tap again to delete'; }
   }
 };
 $('standList').onchange = e => {
+  if (e.target.dataset.share){ const st = stands.find(s => s.id === e.target.closest('.st').dataset.id); setHome(st, 's', e.target.value); saveStands(); drawSpots(); render(); return; }
   const f = e.target.dataset.f; if (!f) return;
   const st = stands.find(s => s.id === e.target.closest('.st').dataset.id);
   st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(st); drawSpots(); render();
@@ -1254,7 +1332,7 @@ async function drawQuick(force){
         <div class="w">${arrowSvg((x.from+180)%360, 18, '#eef0e8')}${Math.round(x.spd)} ${card(x.from)}</div>
         <span class="v" style="background:${VCOL[x.v.k]}${x.v.k==='na'?';color:var(--ink)':''}">${x.v.k==='na' ? 'Set deer dirs' : x.v.t}</span>
         <div class="m">Gusts ${Math.round(x.gust)} · <span class="qs">${'★'.repeat(x.mv)}</span>${'☆'.repeat(5-x.mv)}</div></button>`;
-    $('qList').innerHTML = slots.map(({st, s}) => `<div class="qcard" data-id="${esc(st.id)}"><h3>${esc(st.name)}<span>${esc(areas.filter(a => inside([st.lat, st.lon], a.pts)).map(a => a.name).join(', '))}</span></h3>
+    $('qList').innerHTML = slots.map(({st, s}) => `<div class="qcard" data-id="${esc(st.id)}"><h3>${esc(st.name)}<span>${esc([st.g ? gname(st.g) : '', ...areas.filter(a => inside([st.lat, st.lon], a.pts)).map(a => a.name)].filter(Boolean).join(' · '))}</span></h3>
       <div class="qrow">${cell(s[0], T[0])}${cell(s[1], T[1])}</div></div>`).join('');
   } finally { qBusy = false; if (qAgain){ qAgain = false; drawQuick(true); } }
 }
@@ -1414,7 +1492,8 @@ $('logForm').onsubmit = async e => {
   const ts = Math.round(when.getTime()/1000);
   const st = stands.find(s => s.id === $('lStand').value);
   const lat = st ? st.lat : pos.lat, lon = st ? st.lon : pos.lon;
-  const ent = {id:uid(), ts, type:lType, standId:st?st.id:null, standName:st?st.name:'Pin '+lat.toFixed(3)+', '+lon.toFixed(3), lat, lon,
+  const shareTo = $('lShare').value || null;
+  const ent = {id:uid(), ts, type:lType, by:(AUTH && AUTH.username) || '', ...(shareTo ? {g:shareTo} : {}), standId:st?st.id:null, standName:st?st.name:'Pin '+lat.toFixed(3)+', '+lon.toFixed(3), lat, lon,
     bucks:+$('lBucks').value||0, does:+$('lDoes').value||0, other:+$('lOther').value||0, notes:$('lNotes').value.trim(), wx:null};
   const ill = SunCalc.getMoonIllumination(when); ent.moon = phaseName(ill.phase);
   $('lSave').disabled = true; $('lMsg').textContent = 'Getting the weather for that time…';
@@ -1426,13 +1505,32 @@ $('logForm').onsubmit = async e => {
 };
 
 function fmtWhen(ts){ return new Date(ts*1000).toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}); }
+// whose entries to show: all, mine (not shared), or one group
+function drawLogPickers(){
+  const has = GROUPS.length > 0;
+  $('lShareRow').style.display = has ? '' : 'none'; $('lFilterRow').style.display = has ? '' : 'none';
+  if (!has) return;
+  const st = stands.find(x => x.id === $('lStand').value);
+  const keepShare = $('lShare').dataset.touched ? $('lShare').value : (st && st.g) || store.get('hw_lshare', '');
+  $('lShare').innerHTML = `<option value="">Just me</option>` + GROUPS.map(x => `<option value="${esc(x.group_id)}">Shared: ${esc(x.name)}</option>`).join('');
+  $('lShare').value = GROUPS.some(x => x.group_id === keepShare) ? keepShare : '';
+  const f = store.get('hw_lfilter', 'all');
+  $('lFilter').innerHTML = `<option value="all">All entries I can see</option><option value="me">Just mine (not shared)</option>` + GROUPS.map(x => `<option value="${esc(x.group_id)}">${esc(x.name)}</option>`).join('');
+  $('lFilter').value = [...$('lFilter').options].some(o => o.value === f) ? f : 'all';
+}
+const vlog = () => { const f = $('lFilter').value || 'all'; return GROUPS.length && f !== 'all' ? log.filter(e => f === 'me' ? !e.g : e.g === f) : log; };
+$('lShare').onchange = () => { $('lShare').dataset.touched = 1; store.set('hw_lshare', $('lShare').value); };
+$('lStand').addEventListener('change', () => { delete $('lShare').dataset.touched; drawLogPickers(); });
+$('lFilter').onchange = () => { store.set('hw_lfilter', $('lFilter').value); drawLog(); };
 function drawLog(){
-  $('entries').innerHTML = log.length ? log.map(e => {
+  drawLogPickers();
+  const L1 = vlog();
+  $('entries').innerHTML = L1.length ? L1.map(e => {
     const n = e.bucks + e.does + e.other;
     const w = e.wx ? `${e.wx.spd} mph ${card(e.wx.from)} · ${e.wx.temp}° · ${e.wx.inHg} ${e.wx.trend.toLowerCase()}` : 'No weather saved';
     return `<div class="ent" data-id="${esc(e.id)}"><div>
       <b>${esc(e.type)} · ${n} deer</b> <span class="mute" style="font-size:13px">${e.bucks}B ${e.does}D${e.other?' '+e.other+'O':''}</span>
-      <p>${esc(fmtWhen(e.ts))} · ${esc(e.standName)}</p>
+      <p>${esc(fmtWhen(e.ts))} · ${esc(e.standName)}${e.g ? ` · <span class="gtag">${esc(gname(e.g))}</span>` : ''}${e.by && e.by !== (AUTH && AUTH.username) ? ` · by @${esc(e.by)}` : ''}</p>
       <p>${esc(w)} · ${esc(e.moon||'')}</p>
       ${e.notes ? `<p>${esc(e.notes)}</p>` : ''}</div>
       <div>${e.wx ? '' : '<button data-a="wx">Add weather</button>'}<button data-a="del" aria-label="Delete entry">✕</button></div></div>`;
@@ -1443,7 +1541,7 @@ $('entries').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const ent = log.find(x => x.id === b.closest('.ent').dataset.id); if (!ent) return;
   if (b.dataset.a === 'del'){
-    if (b.dataset.sure){ log = log.filter(x => x !== ent); kill('l_' + ent.id); saveLog(); drawLog(); }
+    if (b.dataset.sure){ log = log.filter(x => x !== ent); kill(keyOf(ent, 'l')); saveLog(); drawLog(); }
     else { b.dataset.sure = 1; b.textContent = 'Delete?'; }
   }
   if (b.dataset.a === 'wx'){
@@ -1457,15 +1555,15 @@ function bars(rows){
   return `<div class="bars">${rows.map(([k,v,extra])=>`<div class="bar"><span>${esc(k)}</span><div><i style="width:${v/max*100}%"></i></div><em>${v}${extra||''}</em></div>`).join('')}</div>`;
 }
 function drawPatterns(){
-  const wx = log.filter(e => e.wx);
-  $('patN').textContent = log.length ? `${log.length} entries · deer per entry` : '';
+  const L1 = vlog(), wx = L1.filter(e => e.wx);
+  $('patN').textContent = L1.length ? `${L1.length} entries · deer per entry` : '';
   if (!wx.length){ $('patterns').innerHTML = '<p class="mute">Patterns show up here once you have a few entries with weather.</p>'; return; }
   const avg = (list) => list.length ? +(list.reduce((a,e)=>a+e.bucks+e.does+e.other,0)/list.length).toFixed(1) : 0;
   const by = (keyFn, keys) => keys.map(k => { const l = wx.filter(e => keyFn(e) === k); return [k, avg(l), ` (${l.length})`]; }).filter(r => r[2] !== ' (0)');
   const hourOf = e => { const d = new Date((e.ts + (e.wx.off||0))*1000).getUTCHours(); return d<6?'Night':d<9?'Early AM':d<12?'Late AM':d<15?'Midday':d<18?'Afternoon':d<21?'Evening':'Night'; };
   const spdB = e => e.wx.spd<5?'0–4 mph':e.wx.spd<10?'5–9 mph':e.wx.spd<15?'10–14 mph':'15+ mph';
   const tB = e => e.wx.temp<30?'Under 30°':e.wx.temp<45?'30–44°':e.wx.temp<60?'45–59°':'60°+';
-  const bucks = log.filter(e=>e.bucks>0 && e.wx);
+  const bucks = L1.filter(e=>e.bucks>0 && e.wx);
   $('patterns').innerHTML = [
     ['Wind from', by(e=>card8(e.wx.from), D8)],
     ['Time of day', by(hourOf, ['Early AM','Late AM','Midday','Afternoon','Evening','Night'])],
@@ -1504,7 +1602,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131332';
+const APP_VERSION = '202612131403';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
