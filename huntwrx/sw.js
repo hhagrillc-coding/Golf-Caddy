@@ -9,7 +9,7 @@ const CORE = [
   'https://cdn.jsdelivr.net/npm/suncalc@1.9.0/suncalc.js'
 ];
 const LIB_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
-const TILE_HOSTS = ['server.arcgisonline.com', 'tile.opentopomap.org'];
+const TILE_HOSTS = ['server.arcgisonline.com', 'tile.opentopomap.org', 'basemap.nationalmap.gov'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(APP).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));

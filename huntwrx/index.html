@@ -46,6 +46,12 @@ header h1 b{color:var(--orange)}
 <style>
 #map{position:relative;background:#2b3127}
 #layerBtn{position:absolute;z-index:500;right:10px;top:10px}
+#layerMenu{position:absolute;z-index:700;right:10px;top:54px;background:#1b1f17;box-shadow:0 6px 20px #0008;border:1px solid var(--line);border-radius:12px;padding:6px;display:grid;gap:4px;min-width:210px}
+#layerMenu[hidden]{display:none}
+#layerMenu button{text-align:left;height:auto;min-height:44px;padding:6px 10px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--ink)}
+#layerMenu button.on{border-color:var(--orange)}
+#layerMenu small{display:block;color:var(--mute);font-size:12px}
+#app.fs #layerMenu{top:calc(env(safe-area-inset-top) + 54px)}
 #fsBtn{position:absolute;z-index:500;right:10px;top:56px}
 #selBar{position:absolute;z-index:550;left:10px;top:10px;right:150px;display:flex;gap:6px;align-items:center;background:#1b1f17e6;border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 10px}
 #selBar[hidden],#app.drawing #selBar{display:none}
@@ -87,7 +93,8 @@ header h1 b{color:var(--orange)}
 .warrow svg{filter:drop-shadow(0 1px 2px #000a)}
 </style>
 <div id="map">
-  <button class="ib" id="layerBtn">Topo</button>
+  <button class="ib" id="layerBtn" aria-haspopup="true">Map ▾</button>
+  <div id="layerMenu" hidden></div>
   <button class="ib" id="fsBtn" aria-label="Full screen map">⛶ Full map</button>
   <button class="ib" id="drawBtn">✎ Draw area</button>
   <div id="drawBar">
@@ -354,7 +361,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6
 let pos = store.get('hw_last', {lat:34.5, lon:-91.55});
 let stands = store.get('hw_spots', []).map(s => ({...s, id:s.id||uid(), deer:s.deer||[], notes:s.notes||''}));
 let log = store.get('hw_log', []);
-let data = null, idx = 0, timer = null, satellite = store.get('hw_sat', true), openEd = null;
+let data = null, idx = 0, timer = null, openEd = null;
 const saveStands = (...changed) => { changed.forEach(st => { st.at = Date.now(); touch('s_' + st.id); }); store.set('hw_spots', stands); };
 let areas = store.get('hw_areas', []);
 const saveAreas = (...changed) => { changed.forEach(a => { a.at = Date.now(); touch('a_' + a.id); }); store.set('hw_areas', areas); };
@@ -520,15 +527,26 @@ function verdict(st, from, spd){
 
 // ---------- map ----------
 const map = L.map('map', {zoomControl:false}).setView([pos.lat, pos.lon], 15);
-const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Imagery © Esri'});
-const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, attribution:'© OpenTopoMap, © OpenStreetMap'});
-(satellite ? sat : topo).addTo(map);
-$('layerBtn').textContent = satellite ? 'Topo' : 'Satellite';
-$('layerBtn').onclick = () => {
-  satellite = !satellite; store.set('hw_sat', satellite);
-  if (satellite){ map.removeLayer(topo); sat.addTo(map); } else { map.removeLayer(sat); topo.addTo(map); }
-  $('layerBtn').textContent = satellite ? 'Topo' : 'Satellite';
-};
+// base map choices; all free, no key
+const USGS = 'https://basemap.nationalmap.gov/arcgis/rest/services/';
+const LAYERS = [
+  {id:'sat',  name:'Satellite',          note:'Esri · sharpest in most places', layer:L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Imagery © Esri'})},
+  {id:'naip', name:'Aerial (USGS)',       note:'US farm aerial survey · free',  layer:L.tileLayer(USGS + 'USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'})},
+  {id:'naipt',name:'Aerial + topo lines', note:'USGS · roads, contours, creeks', layer:L.tileLayer(USGS + 'USGSImageryTopo/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'})},
+  {id:'topo', name:'Topo',               note:'OpenTopoMap · contours',        layer:L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, attribution:'© OpenTopoMap, © OpenStreetMap'})}
+];
+let baseId = store.get('hw_base', store.get('hw_sat', true) === false ? 'topo' : 'sat');
+if (!LAYERS.some(l => l.id === baseId)) baseId = 'sat';
+function setBase(id){
+  LAYERS.forEach(l => { if (map.hasLayer && map.hasLayer(l.layer)) map.removeLayer(l.layer); });
+  const L1 = LAYERS.find(l => l.id === id) || LAYERS[0];
+  L1.layer.addTo(map); baseId = L1.id; store.set('hw_base', baseId);
+  $('layerBtn').textContent = L1.name + ' ▾';
+  $('layerMenu').innerHTML = LAYERS.map(l => `<button data-l="${l.id}" class="${l.id===baseId?'on':''}">${l.name}<small>${l.note}</small></button>`).join('');
+}
+setBase(baseId);
+$('layerBtn').onclick = () => { $('layerMenu').hidden = !$('layerMenu').hidden; };
+$('layerMenu').onclick = e => { const b = e.target.closest('button'); if (!b) return; setBase(b.dataset.l); $('layerMenu').hidden = true; };
 const pin = L.marker([pos.lat, pos.lon], {icon:L.divIcon({className:'', html:'<div class="pin"></div>', iconSize:[22,22], iconAnchor:[11,11]}), draggable:true, zIndexOffset:1000}).addTo(map);
 const cone = L.polygon([], {color:'#ff6a13', weight:1, fillColor:'#ff6a13', fillOpacity:.22, interactive:false}).addTo(map);
 const arrows = L.layerGroup().addTo(map);
@@ -546,6 +564,7 @@ function setPos(lat, lon, recenter, reload = true){
 }
 const curStand = () => stands.find(s => s.id === $('spots').value);
 map.on('click', e => {
+  if (!$('layerMenu').hidden){ $('layerMenu').hidden = true; return; }
   if (drawing){ drawPts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); drawPreview(); return; }
   $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng);
 });
@@ -563,7 +582,7 @@ function locate(quiet){
 $('locBtn').onclick = () => locate(false);
 
 // ---------- keep taps on map buttons/panels from also hitting the map ----------
-for (const id of ['drawBar','fsBar','selBar','layerBtn','fsBtn','drawBtn','coord']){
+for (const id of ['drawBar','fsBar','selBar','layerBtn','layerMenu','fsBtn','drawBtn','coord']){
   const el = $(id);
   for (const ev of ['click','dblclick','mousedown','mouseup','touchstart','touchend','pointerdown','pointerup','contextmenu','wheel'])
     el.addEventListener(ev, e => e.stopPropagation());
@@ -1320,7 +1339,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131118';
+const APP_VERSION = '202612131223';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
