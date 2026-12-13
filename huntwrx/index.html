@@ -264,6 +264,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   </style>
   <div class="pane" id="p-qk">
     <div class="days" id="qDays"></div>
+    <button class="ib or" id="updAll" style="width:100%;height:44px;margin:6px 0 2px">⟳ Update all</button>
     <div class="qtimes">Times <input type="time" id="qT1" value="07:30" aria-label="Morning time"> <input type="time" id="qT2" value="16:30" aria-label="Evening time"> <span id="qNote"></span></div>
     <div class="qsum" id="qSum"></div>
     <div id="qList"><p class="mute">Loading…</p></div>
@@ -789,7 +790,11 @@ function savedWxNear(lat, lon){
   return best && bd <= 25 && best.data.hourly.time.at(-1) > Date.now()/1000 ? {...best, km:bd} : null;
 }
 function ago(ms){ const m = Math.round((Date.now()-ms)/60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; }
-async function fetchWx(lat, lon){ const r = await fetch(wxUrl(lat, lon)); if (!r.ok) throw new Error(r.status); const j = await r.json(); saveWx(lat, lon, j); return j; }
+async function fetchWx(lat, lon){
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 12000);
+  try { const r = await fetch(wxUrl(lat, lon), {signal:ctl.signal}); if (!r.ok) throw new Error(r.status); const j = await r.json(); saveWx(lat, lon, j); return j; }
+  finally { clearTimeout(tm); }
+}
 let jumpTo = null;   // a time picked on the Quick look
 function useWx(j){
   const keep = data ? data.hourly.time[idx] : null;
@@ -1052,15 +1057,15 @@ $('standList').onchange = e => {
 };
 
 // ---------- quick look: every stand at two set times ----------
-let qDay = 0, qBusy = false;
+let qDay = 0, qBusy = false, qAgain = false;
 const qTimes = store.get('hw_qtimes', ['07:30','16:30']);
 $('qT1').value = qTimes[0]; $('qT2').value = qTimes[1];
 const toMin = t => { const [h, m] = (t || '0:0').split(':').map(Number); return h*60 + m; };
 const fmtT = t => { let [h, m] = t.split(':').map(Number); const ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return h + ':' + String(m).padStart(2,'0') + ' ' + ap; };
 ['qT1','qT2'].forEach((id, i) => $(id).onchange = () => { qTimes[i] = $(id).value || qTimes[i]; store.set('hw_qtimes', qTimes); drawQuick(); });
-async function wxFor(lat, lon){
+async function wxFor(lat, lon, force){
   const c = wxCache[wxKey(lat, lon)];
-  if (c && Date.now() - c.at < 3*3600e3) return {j:c.data, at:c.at};
+  if (!force && c && Date.now() - c.at < 30*60e3) return {j:c.data, at:c.at};
   try { const j = await fetchWx(lat, lon); return {j, at:Date.now()}; }
   catch(e){ const n = savedWxNear(lat, lon); return n ? {j:n.data, at:n.at, old:true} : null; }
 }
@@ -1080,20 +1085,21 @@ function drawQuickDays(j){
     return `<button data-d="${i}" class="${i===qDay?'on':''}">${i===0 ? 'Today' : dd.toLocaleDateString('en-US',{weekday:'short',timeZone:'UTC'}) + ' ' + dd.getUTCDate()}</button>`; }).join('');
 }
 $('qDays').onclick = e => { const b = e.target.closest('button'); if (!b) return; qDay = +b.dataset.d; drawQuick(); };
-async function drawQuick(){
-  if (qBusy) return; qBusy = true;
+async function drawQuick(force){
+  if (qBusy){ if (force) qAgain = true; return; } qBusy = true;
   try {
     if (!stands.length){ $('qSum').innerHTML = ''; $('qList').innerHTML = '<p class="mute">No stands yet. Drop the pin on a stand and tap ＋ to save it.</p>'; return; }
     if ($('qList').querySelector('.mute')) $('qList').innerHTML = '<p class="mute">Getting each stand\'s forecast…</p>';
     const rows = []; let oldest = Date.now(), stale = false;
     for (const st of stands){
-      const w = await wxFor(st.lat, st.lon);
+      if (force) $('qNote').textContent = `· updating ${rows.length + 1} of ${stands.length}…`;
+      const w = await wxFor(st.lat, st.lon, force);
       rows.push({st, w}); if (w){ oldest = Math.min(oldest, w.at); stale = stale || !!w.old; }
     }
     const first = rows.find(r => r.w); if (!first){ $('qList').innerHTML = '<p class="mute">No signal and no saved forecast for your stands yet.</p>'; return; }
     qDay = Math.min(qDay, first.w.j.daily.time.length - 1);
     drawQuickDays(first.w.j);
-    $('qNote').textContent = stale || Date.now() - oldest > 3600e3 ? `· forecast saved ${ago(oldest)}` : '';
+    $('qNote').textContent = stale ? `· no signal, forecast saved ${ago(oldest)}` : `· forecast from ${new Date(oldest).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}`;
     const T = [qTimes[0], qTimes[1]];
     const slots = rows.map(({st, w}) => {
       if (!w) return {st, s:[null, null]};
@@ -1110,7 +1116,7 @@ async function drawQuick(){
         <div class="m">Gusts ${Math.round(x.gust)} · <span class="qs">${'★'.repeat(x.mv)}</span>${'☆'.repeat(5-x.mv)}</div></button>`;
     $('qList').innerHTML = slots.map(({st, s}) => `<div class="qcard" data-id="${esc(st.id)}"><h3>${esc(st.name)}<span>${esc(areas.filter(a => inside([st.lat, st.lon], a.pts)).map(a => a.name).join(', '))}</span></h3>
       <div class="qrow">${cell(s[0], T[0])}${cell(s[1], T[1])}</div></div>`).join('');
-  } finally { qBusy = false; }
+  } finally { qBusy = false; if (qAgain){ qAgain = false; drawQuick(true); } }
 }
 $('qList').onclick = e => {
   const b = e.target.closest('.qslot[data-t]'); if (!b) return;
@@ -1118,6 +1124,25 @@ $('qList').onclick = e => {
   const t = +b.dataset.t;
   jumpTo = t; $('spots').value = st.id; showTab('wx'); setPos(st.lat, st.lon, true);
 };
+
+// ---------- update everything: every stand's forecast, the pin, areas, account, log weather ----------
+async function updateAll(){
+  const b = $('updAll'); if (b.disabled) return;
+  b.disabled = true; b.textContent = 'Updating…';
+  try {
+    await drawQuick(true);
+    const jobs = [load()];
+    if (AUTH) jobs.push(syncAll());
+    await Promise.allSettled(jobs);
+    for (const a of areas){ const [la, lo] = center(a.pts); try { await fetchWx(la, lo); } catch(e){ break; } }
+    fillMissingWeather(); checkUpdate();
+    b.textContent = navigator.onLine ? '✓ Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : 'No signal · showing saved forecasts';
+  } finally {
+    b.disabled = false;
+    setTimeout(() => { b.textContent = '⟳ Update all'; }, 4000);
+  }
+}
+$('updAll').onclick = updateAll;
 
 // ---------- import / export (onX and other map apps) ----------
 const kids = (el, tag) => [...el.getElementsByTagName(tag)];
@@ -1339,7 +1364,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131223';
+const APP_VERSION = '202612131309';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
