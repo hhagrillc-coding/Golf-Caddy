@@ -60,6 +60,24 @@ header h1 b{color:var(--orange)}
 #selDel{color:var(--bad)}
 @media(max-width:420px){#selBar{right:10px;top:auto;bottom:44px}#app.fs #selBar{bottom:calc(env(safe-area-inset-bottom) + 100px)}}
 #drawBtn{position:absolute;z-index:500;right:10px;top:102px}
+#compass{position:absolute;z-index:500;left:10px;top:10px;border:0;background:none;padding:0;display:grid;justify-items:center;gap:2px;color:var(--ink);cursor:pointer}
+#compass svg{width:64px;height:64px;filter:drop-shadow(0 1px 3px #000a)}
+#rose{transform-origin:50px 50px;transition:transform .15s linear}
+#hdg{font-size:11px;font-weight:600;background:#1b1f17d9;border-radius:6px;padding:1px 6px;white-space:nowrap}
+#app.fs #compass{top:calc(env(safe-area-inset-top) + 10px)}
+#selBar{left:84px!important}
+#navBar{position:absolute;z-index:650;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#1b1f17f2;border:1px solid var(--orange);border-radius:14px;padding:10px;display:grid;gap:6px}
+#navBar[hidden]{display:none}
+#app.nav #fsBar,#app.nav.fs #fsBar,#app.nav #coord,#app.nav.fs #coord,#app.nav #drawBtn,#app.nav.fs #drawBtn,#app.nav #selBar{display:none!important}
+.navTop{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;align-items:center}
+#navArrow{width:76px;height:76px;transition:transform .2s linear}
+#navName{font-family:"Barlow Condensed",sans-serif;font-size:22px}
+#navDist{font-family:"Barlow Condensed",sans-serif;font-size:30px;line-height:1.1;color:var(--orange)}
+#navHint{font-size:13px}#navWind{font-size:13px}
+#navBar .acts{display:flex;gap:6px;flex-wrap:wrap}#navBar .acts>*{flex:1;display:flex;align-items:center;justify-content:center;text-decoration:none;color:var(--ink)}
+#navBar .acts .or{color:#1b1f17}
+.me{width:22px;height:22px;border-radius:50%;background:#2f8cff;border:3px solid #fff;box-shadow:0 0 0 6px #2f8cff44;position:relative}
+.me i{position:absolute;left:50%;top:-16px;margin-left:-7px;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:14px solid #2f8cff;transform-origin:7px 27px}
 #app.fs #drawBtn{top:calc(env(safe-area-inset-top) + 102px)}
 #drawBar{display:none;position:absolute;z-index:600;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);background:#1b1f17f0;border:1px solid var(--orange);border-radius:12px;padding:10px;font-size:15px}
 #app.drawing #drawBar{display:block}
@@ -108,7 +126,14 @@ header h1 b{color:var(--orange)}
     <input type="range" id="fsSlider" min="0" max="167" value="0" aria-label="Forecast hour">
   </div>
   <div id="coord">Tap the map to drop a pin</div>
-  <div id="selBar" hidden><b id="selName"></b><button class="ib" id="selEdit">Edit</button><button class="ib" id="selDel">Delete</button><button class="ib" id="selX" aria-label="Close">✕</button></div>
+  <button id="compass" aria-label="Compass: tap to turn on"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47" fill="#1b1f17e6" stroke="#3a4234" stroke-width="3"/><g id="rose"><path d="M50 9 L57 50 L50 46 L43 50Z" fill="#ff6a13"/><path d="M50 91 L57 50 L50 54 L43 50Z" fill="#eef0e8"/><text x="50" y="27" text-anchor="middle" font-size="13" font-weight="700" fill="#ff6a13">N</text><text x="80" y="55" text-anchor="middle" font-size="11" fill="#a9b19d">E</text><text x="50" y="84" text-anchor="middle" font-size="11" fill="#a9b19d">S</text><text x="20" y="55" text-anchor="middle" font-size="11" fill="#a9b19d">W</text></g></svg><span id="hdg">Tap for compass</span></button>
+  <div id="navBar" hidden>
+    <div class="navTop"><svg id="navArrow" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 6 L80 86 L50 68 L20 86Z" fill="#ff6a13" stroke="#1b1f17" stroke-width="3"/></svg>
+      <div><b id="navName">–</b><div id="navDist">Finding you…</div><div id="navHint" class="mute"></div></div></div>
+    <div id="navWind" class="mute"></div>
+    <div class="acts"><a class="ib" id="navDrive" target="_blank" rel="noopener">Drive there</a><button class="ib" id="navFollow">Follow: on</button><button class="ib or" id="navStop">Stop</button></div>
+  </div>
+  <div id="selBar" hidden><b id="selName"></b><button class="ib or" id="selGo">Go</button><button class="ib" id="selEdit">Edit</button><button class="ib" id="selDel">Delete</button><button class="ib" id="selX" aria-label="Close">✕</button></div>
 </div>
 
 <style>
@@ -261,7 +286,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   .qslot .qs{color:var(--orange);letter-spacing:1px}
   #app.qk #sheet{max-height:calc(100dvh - 150px)}
   #app.qk .time,#app.qk .sl,#app.qk #days{display:none}
-  #app.qk #fsBtn,#app.qk #drawBtn,#app.qk #coord,#app.qk #selBar{display:none}
+  #app.qk #fsBtn,#app.qk #drawBtn,#app.qk #coord,#app.qk #selBar,#app.qk #compass{display:none}
   </style>
   <div class="pane" id="p-qk">
     <div class="days" id="qDays"></div>
@@ -780,6 +805,7 @@ function setPos(lat, lon, recenter, reload = true){
 const curStand = () => stands.find(s => s.id === $('spots').value);
 map.on('click', e => {
   if (!$('layerMenu').hidden){ $('layerMenu').hidden = true; return; }
+  if (nav) return;
   if (drawing){ drawPts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); drawPreview(); return; }
   $('spots').value=''; setPos(e.latlng.lat, e.latlng.lng);
 });
@@ -797,7 +823,7 @@ function locate(quiet){
 $('locBtn').onclick = () => locate(false);
 
 // ---------- keep taps on map buttons/panels from also hitting the map ----------
-for (const id of ['drawBar','fsBar','selBar','layerBtn','layerMenu','fsBtn','drawBtn','coord']){
+for (const id of ['drawBar','fsBar','selBar','layerBtn','layerMenu','fsBtn','drawBtn','coord','compass','navBar']){
   const el = $(id);
   for (const ev of ['click','dblclick','mousedown','mouseup','touchstart','touchend','pointerdown','pointerup','contextmenu','wheel'])
     el.addEventListener(ev, e => e.stopPropagation());
@@ -845,6 +871,97 @@ function drawSel(){
   $('selDel').textContent = 'Delete'; delete $('selDel').dataset.sure;
 }
 $('selX').onclick = () => { $('spots').value = ''; drawSel(); };
+$('selGo').onclick = () => { const sel = selected(); if (!sel) return;
+  const [la, lo] = sel.kind === 'area' ? center(sel.it.pts) : [sel.it.lat, sel.it.lon];
+  startNav({name:sel.it.name, lat:la, lon:lo}); };
+
+// ---------- compass (phone heading) ----------
+let heading = null, compassOn = false;
+const norm = d => ((d % 360) + 360) % 360;
+function onOrient(e){
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;            // iPhone
+  else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;                    // Android
+  if (h === null || isNaN(h)) return;
+  const scr = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  heading = norm(h + scr);
+  $('rose').style.transform = `rotate(${-heading}deg)`;
+  $('hdg').textContent = `${card(heading)} ${Math.round(heading)}°`;
+  if (meMarker) { const el = meMarker.getElement && meMarker.getElement(); const i = el && el.querySelector('i'); if (i){ i.style.display = ''; i.style.transform = `rotate(${heading}deg)`; } }
+  if (nav) drawNav();
+}
+async function startCompass(){
+  if (compassOn) return true;
+  let asked = 'granted';
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+      asked = await DeviceOrientationEvent.requestPermission();
+  } catch(e){ asked = 'error'; }
+  window.addEventListener('deviceorientationabsolute', onOrient);
+  window.addEventListener('deviceorientation', onOrient);
+  compassOn = true; if (heading === null) $('hdg').textContent = 'Hold phone flat…';
+  setTimeout(() => { if (heading === null) $('hdg').textContent = asked === 'granted' ? 'No compass on this device' : 'Compass blocked · tap to retry'; if (heading === null && asked !== 'granted') compassOn = false; }, 3500);
+  return true;
+}
+$('compass').onclick = () => startCompass();
+
+// ---------- navigate to a stand ----------
+let nav = null, watchId = null, meMarker = null, navLine = null, follow = true;
+function distM(a, b, c, d){ const R = 6371000, r = x => x*Math.PI/180; const dl = r(c-a), dn = r(d-b);
+  const x = Math.sin(dl/2)**2 + Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2; return 2*R*Math.asin(Math.sqrt(x)); }
+function bearingTo(a, b, c, d){ const r = x => x*Math.PI/180; const y = Math.sin(r(d-b))*Math.cos(r(c));
+  const x = Math.cos(r(a))*Math.sin(r(c)) - Math.sin(r(a))*Math.cos(r(c))*Math.cos(r(d-b)); return norm(Math.atan2(y, x)*180/Math.PI); }
+const fmtDist = m => { const yd = m * 1.09361; return yd < 1000 ? `${Math.round(yd/5)*5} yd` : `${(m/1609.34).toFixed(yd < 17600 ? 2 : 1)} mi`; };
+function startNav(t){
+  stopNav(true);
+  nav = {...t, me:null, acc:null};
+  $('app').classList.add('nav'); setFull(true); showTab('wx');
+  $('navName').textContent = t.name; $('navDist').textContent = 'Finding you…'; $('navHint').textContent = ''; follow = true; $('navFollow').textContent = 'Follow: on';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  $('navDrive').href = ios ? `https://maps.apple.com/?daddr=${t.lat},${t.lon}&dirflg=d` : `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=driving`;
+  $('navBar').hidden = false;
+  startCompass();
+  navLine = L.polyline([], {color:'#ff6a13', weight:3, dashArray:'8 8', interactive:false}).addTo(map);
+  if (!navigator.geolocation){ $('navDist').textContent = 'Location not available'; return; }
+  watchId = navigator.geolocation.watchPosition(p => {
+    nav.me = [p.coords.latitude, p.coords.longitude]; nav.acc = p.coords.accuracy;
+    if (!meMarker) meMarker = L.marker(nav.me, {interactive:false, zIndexOffset:2000, icon:L.divIcon({className:'', html:'<div class="me"><i style="display:none"></i></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(map);
+    else meMarker.setLatLng(nav.me);
+    if (!nav.framed){ nav.framed = true; map.fitBounds(L.latLngBounds([nav.me, [nav.lat, nav.lon]]), {padding:[70,70], maxZoom:18}); }
+    else if (follow) map.panTo(nav.me, {animate:true});
+    drawNav();
+  }, () => { $('navDist').textContent = 'Turn on location for HuntWrx'; $('navHint').textContent = 'iPhone: Settings → Privacy & Security → Location Services → Safari Websites'; },
+  {enableHighAccuracy:true, maximumAge:2000, timeout:20000});
+  drawNav();
+}
+function drawNav(){
+  if (!nav) return;
+  const H = data && data.hourly;
+  if (H){ const now = Date.now()/1000; let k = H.time.findIndex(x => x > now) - 1; if (k < 0) k = 0;
+    const from = H.wind_direction_10m[k]; $('navWind').textContent = `Wind now ${Math.round(H.wind_speed_10m[k])} mph from ${card(from)}: your scent drifts ${card(from+180)}. Approach from the ${card(from+180)} side or crosswind when you can.`; }
+  if (!nav.me){ return; }
+  const d = distM(nav.me[0], nav.me[1], nav.lat, nav.lon), brg = bearingTo(nav.me[0], nav.me[1], nav.lat, nav.lon);
+  navLine.setLatLngs([nav.me, [nav.lat, nav.lon]]);
+  if (d < 20){ $('navDist').textContent = "You're there"; $('navHint').textContent = `Within ${fmtDist(Math.max(d, 1))}${nav.acc > 15 ? ` · GPS accurate to about ${fmtDist(nav.acc)}` : ''}`; $('navArrow').style.transform = 'scale(.6)'; return; }
+  $('navDist').textContent = fmtDist(d);
+  const rel = heading === null ? brg : norm(brg - heading);
+  $('navArrow').style.transform = `rotate(${rel}deg)`;
+  $('navHint').textContent = heading === null
+    ? `Head ${card(brg)} (${Math.round(brg)}°). Tap the compass, top left, for a pointing arrow.`
+    : (rel < 15 || rel > 345 ? `Straight ahead · ${card(brg)} ${Math.round(brg)}°` : rel < 180 ? `Turn right · ${card(brg)} ${Math.round(brg)}°` : `Turn left · ${card(brg)} ${Math.round(brg)}°`)
+      + (nav.acc > 25 ? ` · GPS ±${fmtDist(nav.acc)}` : '');
+}
+function stopNav(quiet){
+  if (watchId !== null && navigator.geolocation){ navigator.geolocation.clearWatch(watchId); }
+  watchId = null;
+  if (navLine){ map.removeLayer(navLine); navLine = null; }
+  if (meMarker){ map.removeLayer(meMarker); meMarker = null; }
+  if (nav && !quiet) setFull(false);
+  nav = null; $('navBar').hidden = true; $('app').classList.remove('nav');
+}
+$('navStop').onclick = () => stopNav();
+$('navFollow').onclick = () => { follow = !follow; $('navFollow').textContent = 'Follow: ' + (follow ? 'on' : 'off'); if (follow && nav && nav.me) map.panTo(nav.me); };
+map.on('dragstart', () => { if (nav && follow){ follow = false; $('navFollow').textContent = 'Follow: off'; } });
 $('selEdit').onclick = () => {
   const sel = selected(); if (!sel) return;
   if (sel.kind === 'area') return setDrawing(true, sel.it);
@@ -1239,7 +1356,7 @@ function drawStands(){
       ${v.why ? `<p>${esc(v.why)}</p>` : ''}
       ${st.deer.length ? `<div class="dots" style="grid-template-columns:repeat(${hrs.length},minmax(0,1fr))">${dots}</div><div class="dl"><span>${hm(H.time[hrs[0]])}</span><span>${goodHrs.length} good hrs</span><span>${hm(H.time[hrs[hrs.length-1]])}</span></div>` : ''}
       ${st.notes ? `<p>${esc(st.notes)}</p>` : ''}
-      <div class="acts"><button class="ib" data-a="go">Show on map</button><button class="ib" data-a="ed">${openEd===st.id?'Done':'Edit'}</button><button class="ib" data-a="del" style="color:var(--bad)">Delete</button></div>
+      <div class="acts"><button class="ib or" data-a="nav">Navigate</button><button class="ib" data-a="go">Show on map</button><button class="ib" data-a="ed">${openEd===st.id?'Done':'Edit'}</button><button class="ib" data-a="del" style="color:var(--bad)">Delete</button></div>
       <div class="ed ${openEd===st.id?'on':''}">
         <div class="rose">${rose}</div>
         <input class="inp" data-f="name" value="${esc(st.name)}" placeholder="Name" style="margin-bottom:6px">
@@ -1260,6 +1377,7 @@ $('standList').onclick = e => {
   }
   const a = b.dataset.a;
   if (a === 'go'){ $('spots').value = st.id; setPos(st.lat, st.lon, true, false); }
+  if (a === 'nav'){ startNav({name:st.name, lat:st.lat, lon:st.lon}); }
   if (a === 'ed'){ openEd = openEd === st.id ? null : st.id; render(); }
   if (a === 'move'){ st.lat = pos.lat; st.lon = pos.lon; saveStands(st); render(); drawAreas(); }
   if (a === 'del'){
@@ -1602,7 +1720,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131403';
+const APP_VERSION = '202612131445';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
