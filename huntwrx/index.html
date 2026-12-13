@@ -106,7 +106,8 @@ header h1 b{color:var(--orange)}
 
 <style>
 #sheet{background:var(--panel);border-top:1px solid var(--line);padding:0 12px calc(env(safe-area-inset-bottom) + 10px);max-height:60dvh;overflow-y:auto}
-.tabs{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--panel);padding:8px 0}
+.tabs{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:var(--panel);padding:8px 0}
+.tabs button{padding:0 2px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tabs button{height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mute);font-weight:600}
 .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .pane{display:none}.pane.on{display:block}
@@ -128,6 +129,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
 <section id="sheet">
   <div class="tabs" role="tablist">
     <button class="on" data-p="wx">Weather</button>
+    <button data-p="qk">Quick</button>
     <button data-p="st">Stands</button>
     <button data-p="lg">Log</button>
     <button data-p="me" id="meTab">Profile</button>
@@ -229,6 +231,36 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
       <div id="impBox"></div>
       <span class="mute" style="font-size:12px">From onX: on the Web Map, My Content → Select → Export as KML keeps area shapes as shapes. The phone app only exports GPX, where shapes come out as tracks; closed tracks still come in here as areas. To onX: import the KML on the onX Web Map under My Content → Import.</span>
     </div>
+  </div>
+
+  <!-- ===== QUICK LOOK ===== -->
+  <style>
+  .qtimes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--mute);margin:6px 0}
+  .qtimes input{height:36px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 6px;font-size:16px;color:var(--ink)}
+  .qsum{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:8px 0}
+  .qsum div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px;font-size:13px}
+  .qsum b{display:block;font-family:"Barlow Condensed",sans-serif;font-size:17px;color:var(--ink)}
+  .qcard{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px 10px;margin-bottom:8px}
+  .qcard h3{margin:0 0 6px;font-size:16px;display:flex;justify-content:space-between;gap:8px}
+  .qcard h3 span{font-size:12px;color:var(--mute);font-weight:400}
+  .qrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .qslot{border-radius:10px;padding:6px 8px;border:1px solid var(--line);background:var(--panel);cursor:pointer;text-align:left;color:var(--ink);font:inherit}
+  .qslot .lbl2{font-size:11px;color:var(--mute)}
+  .qslot .w{display:flex;align-items:center;gap:6px;font-family:"Barlow Condensed",sans-serif;font-size:20px;line-height:1.1}
+  .qslot .w svg{flex:none}
+  .qslot .v{display:inline-block;font-size:12px;font-weight:700;padding:1px 6px;border-radius:6px;color:#1b1f17;margin:3px 0}
+  .qslot .m{font-size:12px;color:var(--mute)}
+  .qslot .qs{color:var(--orange);letter-spacing:1px}
+  #app.qk #sheet{max-height:calc(100dvh - 150px)}
+  #app.qk .time,#app.qk .sl,#app.qk #days{display:none}
+  #app.qk #fsBtn,#app.qk #drawBtn,#app.qk #coord,#app.qk #selBar{display:none}
+  </style>
+  <div class="pane" id="p-qk">
+    <div class="days" id="qDays"></div>
+    <div class="qtimes">Times <input type="time" id="qT1" value="07:30" aria-label="Morning time"> <input type="time" id="qT2" value="16:30" aria-label="Evening time"> <span id="qNote"></span></div>
+    <div class="qsum" id="qSum"></div>
+    <div id="qList"><p class="mute">Loading…</p></div>
+    <p class="note">Each stand uses its own forecast. Tap a time to open it on the Weather tab. Wind ratings need deer directions set on the stand.</p>
   </div>
 
   <!-- ===== LOG ===== -->
@@ -552,6 +584,9 @@ document.querySelector('.tabs').onclick = e => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + b.dataset.p));
   if (b.dataset.p === 'lg') drawLog();
+  if (b.dataset.p === 'qk') drawQuick();
+  $('app').classList.toggle('qk', b.dataset.p === 'qk');
+  setTimeout(() => map.invalidateSize(), 50);
 };
 
 // ---------- stands: save / pick ----------
@@ -736,11 +771,13 @@ function savedWxNear(lat, lon){
 }
 function ago(ms){ const m = Math.round((Date.now()-ms)/60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; }
 async function fetchWx(lat, lon){ const r = await fetch(wxUrl(lat, lon)); if (!r.ok) throw new Error(r.status); const j = await r.json(); saveWx(lat, lon, j); return j; }
+let jumpTo = null;   // a time picked on the Quick look
 function useWx(j){
   const keep = data ? data.hourly.time[idx] : null;
   data = j;
   const t = data.hourly.time, nowS = Date.now()/1000;
   let i = keep ? t.indexOf(keep) : -1;
+  if (jumpTo){ let best = 1e12; t.forEach((x, n) => { if (Math.abs(x - jumpTo) < best){ best = Math.abs(x - jumpTo); i = n; } }); jumpTo = null; }
   if (i < 0) i = t.findIndex(x => x > nowS - 3600);
   $('slider').max = $('fsSlider').max = t.length - 1;
   idx = Math.max(0, i); $('slider').value = $('fsSlider').value = idx;
@@ -891,6 +928,21 @@ function solunar(dayStartUtc, lat, lon){
   return {majors:[maxT, minT].sort((a,b)=>a-b), minors:[...rise, ...set].sort((a,b)=>a-b), rise:rise[0], set:set[0]};
 }
 const phaseName = ph => ph<.03||ph>.97?'New moon':ph<.22?'Waxing crescent':ph<.28?'First quarter':ph<.47?'Waxing gibbous':ph<.53?'Full moon':ph<.72?'Waning gibbous':ph<.78?'Last quarter':'Waning crescent';
+// 1-5 movement estimate; shared by the Weather tab and the Quick look
+function movement({s, sol, sr, ss, ph, spd, dp, rain}){
+  let score = 2; const why = [];
+  const near = (t, c, half) => Math.abs(t - c) <= half;
+  if (sol.majors.some(c=>near(s,c,3600))){ score+=1.2; why.push('major period'); }
+  else if (sol.minors.some(c=>near(s,c,1800))){ score+=.6; why.push('minor period'); }
+  if (near(s,sr,5400) || near(s,ss,5400)){ score+=1; why.push(near(s,sr,5400)?'around sunrise':'around sunset'); }
+  if (ph<.08||ph>.92||Math.abs(ph-.5)<.08){ score+=.4; why.push(phaseName(ph).toLowerCase()); }
+  if (spd<=10){ score+=.4; why.push('light wind'); } else if (spd>18){ score-=1; why.push('high wind'); }
+  if (dp<-0.5 && dp>-3){ score+=.5; why.push('pressure falling ahead of a front'); }
+  else if (dp>=0.5){ score+=.3; why.push('pressure rising'); }
+  if (rain>=70){ score-=.8; why.push('likely rain'); }
+  if (s < sr-1800 || s > ss+1800){ score-=1; why.push('outside shooting light'); }
+  return {n:Math.max(1, Math.min(5, Math.round(score))), why};
+}
 function drawSolunar(){
   const H = data.hourly, s = H.time[idx];
   const di = data.daily.time.findIndex(d => dayKey(d) === dayKey(s));
@@ -910,20 +962,7 @@ function drawSolunar(){
     ['Moonset', sol.set ? hm(sol.set) : '—']
   ].map(([a,b])=>`<div class="per"><span>${a}</span><b>${b}</b></div>`).join('');
 
-  let score = 2; const why = [];
-  const near = (t, c, half) => Math.abs(t - c) <= half;
-  if (sol.majors.some(c=>near(s,c,3600))){ score+=1.2; why.push('major period'); }
-  else if (sol.minors.some(c=>near(s,c,1800))){ score+=.6; why.push('minor period'); }
-  if (near(s,sr,5400) || near(s,ss,5400)){ score+=1; why.push(near(s,sr,5400)?'around sunrise':'around sunset'); }
-  if (ph<.08||ph>.92||Math.abs(ph-.5)<.08){ score+=.4; why.push(phName.toLowerCase()); }
-  const spd = H.wind_speed_10m[idx];
-  if (spd<=10){ score+=.4; why.push('light wind'); } else if (spd>18){ score-=1; why.push('high wind'); }
-  const dp = H.pressure_msl[idx]-H.pressure_msl[Math.max(0, idx-3)];
-  if (dp<-0.5 && dp>-3){ score+=.5; why.push('pressure falling ahead of a front'); }
-  else if (dp>=0.5){ score+=.3; why.push('pressure rising'); }
-  if ((H.precipitation_probability[idx]??0)>=70){ score-=.8; why.push('likely rain'); }
-  if (s < sr-1800 || s > ss+1800){ score-=1; why.push('outside shooting light'); }
-  const n = Math.max(1, Math.min(5, Math.round(score)));
+  const {n, why} = movement({s, sol, sr, ss, ph, spd:H.wind_speed_10m[idx], dp:H.pressure_msl[idx]-H.pressure_msl[Math.max(0, idx-3)], rain:H.precipitation_probability[idx]??0});
   $('stars').textContent = '★'.repeat(n) + '☆'.repeat(5-n);
   $('rateWhy').textContent = 'Movement estimate for ' + hm(s) + (why.length ? ': ' + why.join(', ') + '.' : '.');
 }
@@ -991,6 +1030,74 @@ $('standList').onchange = e => {
   const f = e.target.dataset.f; if (!f) return;
   const st = stands.find(s => s.id === e.target.closest('.st').dataset.id);
   st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(st); drawSpots(); render();
+};
+
+// ---------- quick look: every stand at two set times ----------
+let qDay = 0, qBusy = false;
+const qTimes = store.get('hw_qtimes', ['07:30','16:30']);
+$('qT1').value = qTimes[0]; $('qT2').value = qTimes[1];
+const toMin = t => { const [h, m] = (t || '0:0').split(':').map(Number); return h*60 + m; };
+const fmtT = t => { let [h, m] = t.split(':').map(Number); const ap = h < 12 ? 'AM' : 'PM'; h = h % 12 || 12; return h + ':' + String(m).padStart(2,'0') + ' ' + ap; };
+['qT1','qT2'].forEach((id, i) => $(id).onchange = () => { qTimes[i] = $(id).value || qTimes[i]; store.set('hw_qtimes', qTimes); drawQuick(); });
+async function wxFor(lat, lon){
+  const c = wxCache[wxKey(lat, lon)];
+  if (c && Date.now() - c.at < 3*3600e3) return {j:c.data, at:c.at};
+  try { const j = await fetchWx(lat, lon); return {j, at:Date.now()}; }
+  catch(e){ const n = savedWxNear(lat, lon); return n ? {j:n.data, at:n.at, old:true} : null; }
+}
+// weather at an exact local minute, blended between the two hours around it
+function wxAt(j, dayIdx, minutes){
+  const H = j.hourly, t = j.daily.time[dayIdx] + minutes*60;
+  let k = H.time.findIndex(x => x > t) - 1; if (k < 0) k = 0;
+  const k2 = Math.min(k+1, H.time.length-1), f = k2 === k ? 0 : (t - H.time[k]) / (H.time[k2] - H.time[k]);
+  const mix = key => H[key][k] + (H[key][k2] - H[key][k]) * f;
+  const rad = d => d*Math.PI/180, w1 = H.wind_direction_10m[k], w2 = H.wind_direction_10m[k2];
+  const x = Math.sin(rad(w1))*(1-f) + Math.sin(rad(w2))*f, y = Math.cos(rad(w1))*(1-f) + Math.cos(rad(w2))*f;
+  return {t, k, spd:mix('wind_speed_10m'), gust:mix('wind_gusts_10m'), from:(Math.atan2(x, y)*180/Math.PI + 360) % 360,
+    temp:mix('temperature_2m'), rain:Math.round(mix('precipitation_probability')||0), dp:H.pressure_msl[k] - H.pressure_msl[Math.max(0,k-3)]};
+}
+function drawQuickDays(j){
+  $('qDays').innerHTML = j.daily.time.map((d, i) => { const dd = new Date((d + j.utc_offset_seconds)*1000);
+    return `<button data-d="${i}" class="${i===qDay?'on':''}">${i===0 ? 'Today' : dd.toLocaleDateString('en-US',{weekday:'short',timeZone:'UTC'}) + ' ' + dd.getUTCDate()}</button>`; }).join('');
+}
+$('qDays').onclick = e => { const b = e.target.closest('button'); if (!b) return; qDay = +b.dataset.d; drawQuick(); };
+async function drawQuick(){
+  if (qBusy) return; qBusy = true;
+  try {
+    if (!stands.length){ $('qSum').innerHTML = ''; $('qList').innerHTML = '<p class="mute">No stands yet. Drop the pin on a stand and tap ＋ to save it.</p>'; return; }
+    if ($('qList').querySelector('.mute')) $('qList').innerHTML = '<p class="mute">Getting each stand\'s forecast…</p>';
+    const rows = []; let oldest = Date.now(), stale = false;
+    for (const st of stands){
+      const w = await wxFor(st.lat, st.lon);
+      rows.push({st, w}); if (w){ oldest = Math.min(oldest, w.at); stale = stale || !!w.old; }
+    }
+    const first = rows.find(r => r.w); if (!first){ $('qList').innerHTML = '<p class="mute">No signal and no saved forecast for your stands yet.</p>'; return; }
+    qDay = Math.min(qDay, first.w.j.daily.time.length - 1);
+    drawQuickDays(first.w.j);
+    $('qNote').textContent = stale || Date.now() - oldest > 3600e3 ? `· forecast saved ${ago(oldest)}` : '';
+    const T = [qTimes[0], qTimes[1]];
+    const slots = rows.map(({st, w}) => {
+      if (!w) return {st, s:[null, null]};
+      const j = w.j, di = qDay, d0 = j.daily.time[di], sr = j.daily.sunrise[di], ss = j.daily.sunset[di];
+      const sol = solunar(d0, st.lat, st.lon), ph = SunCalc.getMoonIllumination(new Date((d0+43200)*1000)).phase;
+      return {st, s:T.map(tt => { const x = wxAt(j, di, toMin(tt)); return {...x, v:verdict(st, x.from, x.spd), mv:movement({s:x.t, sol, sr, ss, ph, spd:x.spd, dp:x.dp, rain:x.rain}).n, off:j.utc_offset_seconds}; })};
+    });
+    const best = i => slots.filter(r => r.s[i] && r.s[i].v.k === 'good').map(r => esc(r.st.name));
+    $('qSum').innerHTML = T.map((tt, i) => `<div>${fmtT(tt)} good wind<b>${best(i).length ? best(i).join(', ') : 'None'}</b></div>`).join('');
+    const cell = (x, tt) => !x ? `<div class="qslot"><span class="lbl2">${fmtT(tt)}</span><div class="m">No forecast</div></div>` :
+      `<button class="qslot" data-t="${x.t}"><span class="lbl2">${fmtT(tt)} · ${Math.round(x.temp)}°${x.rain>=40?` · ${x.rain}% rain`:''}</span>
+        <div class="w">${arrowSvg((x.from+180)%360, 18, '#eef0e8')}${Math.round(x.spd)} ${card(x.from)}</div>
+        <span class="v" style="background:${VCOL[x.v.k]}${x.v.k==='na'?';color:var(--ink)':''}">${x.v.k==='na' ? 'Set deer dirs' : x.v.t}</span>
+        <div class="m">Gusts ${Math.round(x.gust)} · <span class="qs">${'★'.repeat(x.mv)}</span>${'☆'.repeat(5-x.mv)}</div></button>`;
+    $('qList').innerHTML = slots.map(({st, s}) => `<div class="qcard" data-id="${esc(st.id)}"><h3>${esc(st.name)}<span>${esc(areas.filter(a => inside([st.lat, st.lon], a.pts)).map(a => a.name).join(', '))}</span></h3>
+      <div class="qrow">${cell(s[0], T[0])}${cell(s[1], T[1])}</div></div>`).join('');
+  } finally { qBusy = false; }
+}
+$('qList').onclick = e => {
+  const b = e.target.closest('.qslot[data-t]'); if (!b) return;
+  const st = stands.find(x => x.id === b.closest('.qcard').dataset.id); if (!st) return;
+  const t = +b.dataset.t;
+  jumpTo = t; $('spots').value = st.id; showTab('wx'); setPos(st.lat, st.lon, true);
 };
 
 // ---------- import / export (onX and other map apps) ----------
@@ -1213,7 +1320,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131034';
+const APP_VERSION = '202612131113';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
