@@ -335,6 +335,27 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
   </style>
   <div class="pane" id="p-me"><div class="acct" id="acct"></div></div>
 </section>
+<style>
+#gate{position:fixed;inset:0;z-index:5000;background:var(--bg);overflow-y:auto;padding:calc(env(safe-area-inset-top) + 24px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+#gate[hidden]{display:none}
+#gate .gin{max-width:460px;margin:0 auto;display:grid;gap:14px}
+#gate h1{margin:0;font-size:40px}#gate h1 b{color:var(--orange)}
+#gate .lock{display:flex;gap:10px;align-items:center;color:var(--mute);font-size:15px}
+body.locked{overflow:hidden}
+.adm{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.adm h3{font-size:16px!important;margin:6px 0 0}
+.adm .row{display:grid;grid-template-columns:minmax(0,1fr) 7.5em;gap:6px}
+.adm .made{display:grid;gap:6px;background:var(--panel);border:1px solid var(--orange);border-radius:10px;padding:8px}
+.adm .made b{font-size:24px;letter-spacing:1px;color:var(--orange);font-family:"Barlow Condensed",sans-serif}
+.arow{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0;font-size:14px}
+.arow small{display:block;color:var(--mute);font-size:12px}
+.arow .ib{height:34px;font-size:13px}
+</style>
+<div id="gate" hidden><div class="gin">
+  <h1>Hunt<b>Wrx</b></h1>
+  <div class="lock">🔒 Invite-only. Log in, or sign up with the invite code you were sent.</div>
+  <div class="acct" id="gateBox"></div>
+</div></div>
 </div>
 
 <script>try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch(e){}</script>
@@ -376,7 +397,7 @@ let AUTH = store.get('hw_auth', null), dirty = new Set(store.get('hw_dirty', [])
 let syncState = {k:'', t:''}, syncTimer = null, flushing = null, amode = 'signup', amsg = '', abusy = false, lastSync = 0;
 function touch(k){ dirty.add(k); store.set('hw_dirty', [...dirty]); queueSync(); }
 function kill(k){ dead[k] = Date.now(); store.set('hw_dead', dead); touch(k); }
-function queueSync(){ clearTimeout(syncTimer); if (AUTH) syncTimer = setTimeout(flush, 1500); }
+function queueSync(){ clearTimeout(syncTimer); if (isMember()) syncTimer = setTimeout(flush, 1500); }
 function saveAuth(){ store.set('hw_auth', AUTH); }
 function setAuth(j, uname){ const u = j.user || {}; AUTH = {access_token:j.access_token, refresh_token:j.refresh_token, expires_at:j.expires_at || Math.floor(Date.now()/1000) + (j.expires_in||3600), id:u.id || (AUTH&&AUTH.id), email:u.email || (AUTH&&AUTH.email), username:(u.user_metadata&&u.user_metadata.username) || uname || (AUTH&&AUTH.username) || ''}; saveAuth(); }
 async function sb(path, opt = {}, auth = true){
@@ -418,7 +439,7 @@ async function pull(){
   store.set('hw_dirty', [...dirty]);
 }
 async function flush(){
-  if (!AUTH) return false;
+  if (!isMember()) return false;
   if (flushing) return flushing;
   flushing = (async () => {
     try {
@@ -441,7 +462,7 @@ async function flush(){
   return mine;
 }
 async function syncAll(){
-  if (!AUTH) return;
+  if (!isMember()) return;
   setSync('', 'Syncing…');
   try { await pull(); await flush(); }
   catch(e){ if (e.message !== 'expired') setSync('warn', tableMissing(e) ? 'Account storage isn\'t set up yet (huntwrx_data table). Your data is kept on this phone.' : 'Offline. Your data is kept on this phone and syncs when you have signal.'); }
@@ -449,8 +470,45 @@ async function syncAll(){
 document.addEventListener('visibilitychange', () => { if (!AUTH) return; if (document.hidden) flush(); else if (Date.now() - lastSync > 60000) syncAll(); });
 window.addEventListener('online', syncAll);
 
+// ---------- invite-only access ----------
+let MEMBER = store.get('hw_member', null);           // {uid, role} once this login has joined HuntWrx
+const isMember = () => !!(AUTH && MEMBER && MEMBER.uid === AUTH.id);
+const isAdmin = () => isMember() && MEMBER.role === 'admin';
+const APP_LINK = location.origin + location.pathname;
+async function checkMember(){
+  if (!AUTH) return false;
+  try {
+    const rows = await sb('/rest/v1/huntwrx_members?select=role&user_id=eq.' + AUTH.id);
+    MEMBER = rows && rows[0] ? {uid:AUTH.id, role:rows[0].role} : null;
+    store.set('hw_member', MEMBER);
+  } catch(e){ /* offline: keep what we knew */ }
+  return isMember();
+}
+async function joinWith(code){
+  code = (code || '').trim().toUpperCase();
+  if (!code) throw new Error('Enter the invite code you were sent');
+  await sb('/rest/v1/rpc/huntwrx_join', {method:'POST', body:JSON.stringify({p_code:code})});
+  try { localStorage.removeItem('hw_pending_code'); } catch(e){}
+  await checkMember();
+}
+async function afterLogin(code){
+  await checkMember();
+  if (!isMember()){
+    const c = code || store.get('hw_pending_code', '');
+    if (c){ try { await joinWith(c); } catch(e){ amsg = e.message; } }
+  }
+  abusy = false; drawAcct();
+  if (isMember()){ amsg = ''; drawAcct(); syncAll(); }
+}
+function drawGate(){
+  const locked = !isMember();
+  $('gate').hidden = !locked;
+  document.body.classList.toggle('locked', locked);
+}
+
 async function signUp(){
-  const uname = ($('a_user').value||'').trim().toLowerCase(), em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'';
+  const uname = ($('a_user').value||'').trim().toLowerCase(), em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'', code = ($('a_code').value||'').trim().toUpperCase();
+  if (!code){ amsg = 'Enter the invite code you were sent.'; return drawAcct(); }
   if (!/^[a-z0-9_]{3,20}$/.test(uname)){ amsg = 'Username: 3–20 letters, numbers or _.'; return drawAcct(); }
   if (!/^\S+@\S+\.\S+$/.test(em)){ amsg = 'Enter a valid email.'; return drawAcct(); }
   if (pw.length < 8){ amsg = 'Password needs at least 8 characters.'; return drawAcct(); }
@@ -458,61 +516,143 @@ async function signUp(){
   try {
     const taken = await sb('/rest/v1/profiles?select=id&username=eq.' + encodeURIComponent(uname), {}, false);
     if (taken && taken.length){ amsg = 'That username is taken.'; abusy = false; return drawAcct(); }
+    store.set('hw_pending_code', code);
     const j = await sb('/auth/v1/signup', {method:'POST', body:JSON.stringify({email:em, password:pw, data:{username:uname}})}, false);
-    abusy = false;
-    if (j && j.access_token){ setAuth(j, uname); amsg = ''; drawAcct(); syncAll(); }
-    else { amode = 'login'; amsg = 'Check your email to confirm your profile, then log in.'; drawAcct(); }
-  } catch(e){ abusy = false; amsg = /already/i.test(e.message) ? 'That email already has an account (maybe from Golf Caddy). Log in instead.' : /database error/i.test(e.message) ? 'That username is taken.' : 'Couldn\'t create the profile: ' + e.message; drawAcct(); }
+    if (j && j.access_token){ setAuth(j, uname); amsg = ''; await afterLogin(code); }
+    else { abusy = false; amode = 'login'; amsg = 'Check your email to confirm your profile, then log in. Your invite code is saved.'; drawAcct(); }
+  } catch(e){ abusy = false; amsg = /already/i.test(e.message) ? 'That email already has an account (maybe from Golf Caddy). Log in instead and enter your code.' : /database error/i.test(e.message) ? 'That username is taken.' : 'Couldn\'t create the profile: ' + e.message; drawAcct(); }
 }
 async function logIn(){
-  const em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'';
+  const em = ($('a_email').value||'').trim(), pw = $('a_pass').value||'', code = (($('a_code')||{}).value||'').trim().toUpperCase();
   if (!em || !pw){ amsg = 'Enter your email and password.'; return drawAcct(); }
   abusy = true; amsg = 'Logging in…'; drawAcct();
-  try { const j = await sb('/auth/v1/token?grant_type=password', {method:'POST', body:JSON.stringify({email:em, password:pw})}, false); setAuth(j); abusy = false; amsg = ''; drawAcct(); syncAll(); }
+  try { const j = await sb('/auth/v1/token?grant_type=password', {method:'POST', body:JSON.stringify({email:em, password:pw})}, false); setAuth(j); amsg = ''; await afterLogin(code); }
   catch(e){ abusy = false; amsg = /invalid/i.test(e.message) ? 'Wrong email or password.' : /confirm/i.test(e.message) ? 'Confirm your email first, then log in.' : 'Couldn\'t log in: ' + e.message; drawAcct(); }
+}
+async function redeem(){
+  const code = ($('a_code').value||'').trim();
+  abusy = true; amsg = 'Checking code…'; drawAcct();
+  try { await joinWith(code); abusy = false; amsg = ''; drawAcct(); syncAll(); }
+  catch(e){ abusy = false; amsg = e.message; drawAcct(); }
 }
 let logoutSure = false;
 async function logOut(){
-  const ok = await flush();
+  const ok = isMember() ? await flush() : true;
   if (!ok && dirty.size && !logoutSure){ logoutSure = true; amsg = `${dirty.size} change(s) haven't reached your account. Tap Log out again to log out anyway and lose them on this phone.`; return drawAcct(); }
   try { await sb('/auth/v1/logout', {method:'POST'}); } catch(e){}
-  AUTH = null; saveAuth();
-  ['hw_spots','hw_areas','hw_log','hw_dead','hw_dirty'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
+  AUTH = null; saveAuth(); MEMBER = null;
+  ['hw_spots','hw_areas','hw_log','hw_dead','hw_dirty','hw_member'].forEach(k => { try { localStorage.removeItem(k); } catch(e){} });
   location.reload();
 }
+
+// ---------- admin: invite codes and members ----------
+let adm = {open:false, codes:[], members:[], msg:'', made:null, busy:false};
+async function loadAdmin(){
+  adm.busy = true; drawAcct();
+  try {
+    adm.codes = await sb('/rest/v1/huntwrx_invites?select=code,note,max_uses,uses,revoked,created_at&order=created_at.desc') || [];
+    adm.members = await sb('/rest/v1/rpc/huntwrx_list_members', {method:'POST', body:'{}'}) || [];
+    adm.msg = '';
+  } catch(e){ adm.msg = navigator.onLine ? e.message : 'No signal'; }
+  adm.busy = false; drawAcct();
+}
+const inviteText = c => `You're invited to HuntWrx, a hunting wind and stand app.\n1. Open ${APP_LINK} in Safari, then Share → Add to Home Screen.\n2. Open it, tap Sign up, and enter invite code ${c}.\nThe code works once.`;
+function adminHtml(){
+  if (!adm.open) return `<div class="acts"><button class="ib" id="admOpen">Invites &amp; members (admin)</button></div>`;
+  const left = c => c.revoked ? 'cancelled' : c.uses >= c.max_uses ? 'used' : `${c.max_uses - c.uses} use${c.max_uses - c.uses === 1 ? '' : 's'} left`;
+  return `<div class="adm">
+    <h3>Invite a friend</h3>
+    <div class="row"><input class="inp" id="admNote" placeholder="Who it's for, e.g. Mike" maxlength="40"><select class="inp" id="admUses"><option value="1">1 person</option><option value="2">2 people</option><option value="5">5 people</option></select></div>
+    <button class="ib or" id="admMake" ${adm.busy?'disabled':''}>Create invite code</button>
+    ${adm.made ? `<div class="made"><b>${esc(adm.made)}</b><span class="mute">Send this to your friend:</span><textarea class="inp" id="admText" readonly style="height:96px">${esc(inviteText(adm.made))}</textarea><button class="ib" id="admCopy">Copy invite message</button></div>` : ''}
+    ${adm.msg ? `<span class="sync warn">${esc(adm.msg)}</span>` : ''}
+    <h3>Codes</h3>
+    ${adm.codes.length ? adm.codes.map(c => `<div class="arow"><span><b>${esc(c.code)}</b> ${c.note ? '· ' + esc(c.note) : ''}<small>${left(c)}</small></span>${!c.revoked && c.uses < c.max_uses ? `<button class="ib" data-revoke="${esc(c.code)}">Cancel</button>` : ''}</div>`).join('') : '<span class="mute" style="font-size:14px">No codes yet.</span>'}
+    <h3>Members (${adm.members.length})</h3>
+    ${adm.members.map(m => `<div class="arow"><span><b>@${esc(m.username || 'unknown')}</b>${m.role === 'admin' ? ' · admin' : ''}<small>${m.note ? 'invited as ' + esc(m.note) + ' · ' : ''}joined ${esc(new Date(m.joined_at).toLocaleDateString())}</small></span>${m.role !== 'admin' ? `<button class="ib" data-remove="${esc(m.user_id)}" style="color:var(--bad)">Remove</button>` : ''}</div>`).join('')}
+    <div class="acts"><button class="ib" id="admRefresh">Refresh</button><button class="ib" id="admClose">Hide</button></div>
+  </div>`;
+}
+async function adminClick(b){
+  if (b.id === 'admOpen'){ adm.open = true; return loadAdmin(); }
+  if (b.id === 'admClose'){ adm.open = false; adm.made = null; return drawAcct(); }
+  if (b.id === 'admRefresh') return loadAdmin();
+  if (b.id === 'admMake'){
+    adm.busy = true; drawAcct();
+    try { adm.made = await sb('/rest/v1/rpc/huntwrx_new_invite', {method:'POST', body:JSON.stringify({p_note:$('admNote').value || '', p_uses:+$('admUses').value})}); }
+    catch(e){ adm.msg = e.message; }
+    return loadAdmin();
+  }
+  if (b.id === 'admCopy'){
+    try { await navigator.clipboard.writeText(inviteText(adm.made)); b.textContent = 'Copied'; }
+    catch(e){ $('admText').select(); b.textContent = 'Select the text and copy it'; }
+    return;
+  }
+  if (b.dataset.revoke){
+    try { await sb('/rest/v1/huntwrx_invites?code=eq.' + encodeURIComponent(b.dataset.revoke), {method:'PATCH', headers:{Prefer:'return=minimal'}, body:JSON.stringify({revoked:true})}); } catch(e){ adm.msg = e.message; }
+    return loadAdmin();
+  }
+  if (b.dataset.remove){
+    if (!b.dataset.sure){ b.dataset.sure = 1; b.textContent = 'Sure?'; return; }
+    try { await sb('/rest/v1/rpc/huntwrx_remove_member', {method:'POST', body:JSON.stringify({p_user:b.dataset.remove})}); } catch(e){ adm.msg = e.message; }
+    return loadAdmin();
+  }
+}
+
 function drawAcct(){
-  document.querySelectorAll('[data-nudge]').forEach(n => n.hidden = !!AUTH);
-  $('meTab').textContent = AUTH ? '@' + (AUTH.username || 'me') : 'Profile';
+  const keep = {}; document.querySelectorAll('#acct input, #gateBox input').forEach(i => { if (i.id && i.value) keep[i.id] = i.value; });
+  drawAcctInner();
+  for (const [id, v] of Object.entries(keep)){ const i = $(id); if (i && !i.readOnly) i.value = v; }
+}
+function drawAcctInner(){
+  drawGate();
+  const box = isMember() ? $('acct') : $('gateBox');
+  (isMember() ? $('gateBox') : $('acct')).innerHTML = '';
+  document.querySelectorAll('[data-nudge]').forEach(n => n.hidden = true);
+  $('meTab').textContent = isMember() ? '@' + (AUTH.username || 'me') : 'Profile';
   const nS = stands.length, nL = log.length;
-  if (AUTH){
-    $('acct').innerHTML = `<h3>@${esc(AUTH.username || 'hunter')}</h3>
+  if (isMember()){
+    box.innerHTML = `<h3>@${esc(AUTH.username || 'hunter')}</h3>
       <span class="mute">${esc(AUTH.email || '')}</span>
       <span class="sync ${syncState.k}">${esc(syncState.t || 'Ready')}${dirty.size ? ` · ${dirty.size} change${dirty.size>1?'s':''} waiting` : ''}</span>
       <span class="mute" style="font-size:12px">App version ${APP_VERSION}</span>
       <span class="mute" style="font-size:14px">${nS} stand${nS===1?'':'s'} · ${nL} log entr${nL===1?'y':'ies'}. Saved to your account, so they come back after you close the app, clear Safari or switch phones.</span>
       <div class="acts"><button class="ib or" id="aSync">Sync now</button><button class="ib" id="aOut">Log out</button></div>
-      ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}`;
+      ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}
+      ${isAdmin() ? adminHtml() : ''}`;
     return;
   }
-  $('acct').innerHTML = `<h3>${amode==='signup' ? 'Create your profile' : 'Log in'}</h3>
-    <span class="mute" style="font-size:14px">Saves your stands and every log entry to your account, so nothing is lost when you close the app or get a new phone. Already have a Golf Caddy account? Log in with the same email and password.</span>
+  if (AUTH){   // logged in, but this login hasn't joined HuntWrx yet
+    box.innerHTML = `<h3>Enter your invite code</h3>
+      <span class="mute" style="font-size:14px">You're logged in as @${esc(AUTH.username || AUTH.email || '')}. HuntWrx is invite-only: enter the code the app owner sent you.</span>
+      <form id="aForm" style="display:grid;gap:8px"><label>Invite code<input class="inp" id="a_code" autocapitalize="characters" placeholder="HW-XXXXXX" value="${esc(store.get('hw_pending_code',''))}"></label>
+      <button class="ib or" type="submit" ${abusy?'disabled':''} style="height:44px">Unlock HuntWrx</button></form>
+      ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}
+      <div class="acts"><button class="ib" id="aOut">Log out</button></div>`;
+    return;
+  }
+  box.innerHTML = `<h3>${amode==='signup' ? 'Create your profile' : 'Log in'}</h3>
+    <span class="mute" style="font-size:14px">HuntWrx is invite-only. To sign up you need an invite code from the app owner.</span>
     <div class="seg" style="grid-template-columns:1fr 1fr"><button type="button" data-am="signup" class="${amode==='signup'?'on':''}">Sign up</button><button type="button" data-am="login" class="${amode==='login'?'on':''}">Log in</button></div>
     <form id="aForm" autocomplete="on" style="display:grid;gap:8px">
-      ${amode==='signup' ? '<label>Username<input class="inp" id="a_user" autocomplete="username" autocapitalize="none" placeholder="e.g. hhhunter"></label>' : ''}
+      ${amode==='signup' ? `<label>Invite code<input class="inp" id="a_code" autocapitalize="characters" placeholder="HW-XXXXXX" value="${esc(store.get('hw_pending_code',''))}"></label><label>Username<input class="inp" id="a_user" autocomplete="username" autocapitalize="none" placeholder="e.g. hhhunter"></label>` : ''}
       <label>Email<input class="inp" id="a_email" type="email" autocomplete="email" autocapitalize="none"></label>
       <label>Password<input class="inp" id="a_pass" type="password" autocomplete="${amode==='signup'?'new-password':'current-password'}" placeholder="${amode==='signup'?'8+ characters':''}"></label>
       <button class="ib or" type="submit" ${abusy?'disabled':''} style="height:44px">${amode==='signup' ? 'Create profile' : 'Log in'}</button>
     </form>
     ${amsg ? `<span class="sync warn">${esc(amsg)}</span>` : ''}
-    <span class="mute" style="font-size:13px">${nS} stand${nS===1?'':'s'} and ${nL} log entr${nL===1?'y':'ies'} on this phone will be added to your profile when you sign in.</span>`;
+    ${amode==='login' ? '<span class="mute" style="font-size:13px">Have a Golf Caddy account? Log in with it, then enter your invite code.</span>' : ''}`;
 }
-$('acct').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.am){ amode = b.dataset.am; amsg = ''; drawAcct(); }
-  if (b.id === 'aSync') syncAll();
-  if (b.id === 'aOut') logOut();
-});
-$('acct').addEventListener('submit', e => { e.preventDefault(); amode === 'signup' ? signUp() : logIn(); });
+for (const id of ['acct','gateBox']){
+  $(id).addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.am){ amode = b.dataset.am; amsg = ''; drawAcct(); }
+    if (b.id === 'aSync') syncAll();
+    if (b.id === 'aOut') logOut();
+    if (b.id.startsWith('adm') || b.dataset.revoke || b.dataset.remove) adminClick(b);
+  });
+  $(id).addEventListener('submit', e => { e.preventDefault(); if (AUTH && !isMember()) redeem(); else amode === 'signup' ? signUp() : logIn(); });
+}
 document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) showTab(g.dataset.go); });
 
 // ---------- wind verdict ----------
@@ -1364,7 +1504,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131309';
+const APP_VERSION = '202612131332';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
@@ -1384,7 +1524,7 @@ drawAreas();
 drawAcct();
 setPos(pos.lat, pos.lon);   // show the last spot right away…
 locate(true);               // …then jump to where you are
-if (AUTH) syncAll();
+if (AUTH) checkMember().then(() => { drawAcct(); syncAll(); });
 }
 </script>
 </body>
