@@ -221,6 +221,14 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
     <h2>Your stands <small>wind for the selected hour</small></h2>
     <div class="stl" id="standList"></div>
     <p class="note">For each stand, mark the directions deer come from (bedding, feeding, trails). A stand is <b style="color:var(--good)">good</b> when your scent blows away from all of them, <b style="color:var(--warn)">marginal</b> when it crosses one, and <b style="color:var(--bad)">bad</b> when it blows toward one. Under 3 mph is marked marginal because light wind swirls. The color bar shows every hour of the selected day, using the forecast for the pin.</p>
+
+    <h2>onX &amp; other map apps <small>GPX or KML files</small></h2>
+    <div class="best" style="display:grid;gap:8px">
+      <span style="font-size:14px">Bring in waypoints as stands and area shapes as hunting areas from an onX export, or send yours to onX. onX needs a paid membership to import.</span>
+      <div class="acts" style="margin:0"><label class="ib or" style="display:flex;align-items:center;cursor:pointer">Import file<input type="file" id="impFile" accept=".gpx,.kml,application/gpx+xml,application/vnd.google-earth.kml+xml,text/xml,application/xml" hidden></label><button class="ib" id="expBtn">Export for onX (KML)</button></div>
+      <div id="impBox"></div>
+      <span class="mute" style="font-size:12px">From onX: on the Web Map, My Content → Select → Export as KML keeps area shapes as shapes. The phone app only exports GPX, where shapes come out as tracks; closed tracks still come in here as areas. To onX: import the KML on the onX Web Map under My Content → Import.</span>
+    </div>
   </div>
 
   <!-- ===== LOG ===== -->
@@ -289,6 +297,7 @@ h2 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--mute);font-wei
 </section>
 </div>
 
+<script>try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch(e){}</script>
 <script src="lib/leaflet.js"></script>
 <script>window.L||document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>')</script>
 <script src="lib/suncalc.js"></script>
@@ -707,26 +716,77 @@ $('saveOk').onclick = () => {
 function showTab(p){ document.querySelector(`.tabs button[data-p="${p}"]`).click(); }
 
 // ---------- weather ----------
+// ---------- weather: live when there's signal, saved copy when there isn't ----------
+const WXVARS = 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m';
+const wxUrl = (lat, lon) => `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=${WXVARS}&daily=sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&timeformat=unixtime&forecast_days=7`;
+const wxKey = (lat, lon) => (+lat).toFixed(2) + ',' + (+lon).toFixed(2);   // ~1 km grid
+let wxCache = store.get('hw_wx', {});
+function saveWx(lat, lon, j){
+  wxCache[wxKey(lat, lon)] = {lat:+lat, lon:+lon, at:Date.now(), data:j};
+  const keys = Object.keys(wxCache).sort((a,b) => wxCache[b].at - wxCache[a].at);
+  keys.slice(40).forEach(k => delete wxCache[k]);                 // keep the 40 newest places
+  try { localStorage.setItem('hw_wx', JSON.stringify(wxCache)); }
+  catch(e){ keys.slice(15).forEach(k => delete wxCache[k]); store.set('hw_wx', wxCache); }
+}
+const kmBetween = (a, b, c, d) => Math.hypot((a-c)*111, (b-d)*111*Math.cos(a*Math.PI/180));
+function savedWxNear(lat, lon){
+  let best = null, bd = 1e9;
+  for (const c of Object.values(wxCache)){ const d = kmBetween(lat, lon, c.lat, c.lon); if (d < bd){ bd = d; best = c; } }
+  return best && bd <= 25 && best.data.hourly.time.at(-1) > Date.now()/1000 ? {...best, km:bd} : null;
+}
+function ago(ms){ const m = Math.round((Date.now()-ms)/60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m/60) + ' hr ago' : Math.round(m/1440) + ' days ago'; }
+async function fetchWx(lat, lon){ const r = await fetch(wxUrl(lat, lon)); if (!r.ok) throw new Error(r.status); const j = await r.json(); saveWx(lat, lon, j); return j; }
+function useWx(j){
+  const keep = data ? data.hourly.time[idx] : null;
+  data = j;
+  const t = data.hourly.time, nowS = Date.now()/1000;
+  let i = keep ? t.indexOf(keep) : -1;
+  if (i < 0) i = t.findIndex(x => x > nowS - 3600);
+  $('slider').max = $('fsSlider').max = t.length - 1;
+  idx = Math.max(0, i); $('slider').value = $('fsSlider').value = idx;
+  drawDays(); render();
+}
 async function load(){
   $('status').textContent = 'Updating…';
-  const vars = 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation_probability,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m';
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}&hourly=${vars}&daily=sunrise,sunset&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&timeformat=unixtime&forecast_days=7`;
+  const here = {...pos};
   try{
-    const r = await fetch(url); if (!r.ok) throw new Error(r.status);
-    const keep = data ? data.hourly.time[idx] : null;
-    data = await r.json();
-    const t = data.hourly.time, nowS = Date.now()/1000;
-    let i = keep ? t.indexOf(keep) : -1;
-    if (i < 0) i = t.findIndex(x => x > nowS - 3600);
-    $('slider').max = $('fsSlider').max = t.length - 1;
-    idx = Math.max(0, i); $('slider').value = $('fsSlider').value = idx;
-    drawDays(); render();
+    const j = await fetchWx(here.lat, here.lon);
+    if (here.lat !== pos.lat || here.lon !== pos.lon) return;      // pin moved while loading
+    useWx(j);
     $('status').textContent = 'Updated ' + new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+    prefetchSpots(); fillMissingWeather();
   }catch(e){
-    $('status').textContent = 'No weather — check signal';
-    drawStandsMap();
+    const c = savedWxNear(here.lat, here.lon);
+    if (c){ useWx(c.data); $('status').textContent = `No signal · forecast saved ${ago(c.at)}${c.km > 3 ? ` (${c.km.toFixed(0)} km away)` : ''}`; }
+    else { $('status').textContent = 'No signal and no saved forecast here'; drawStandsMap(); }
   }
 }
+// save forecasts for every stand and hunting area while there's signal (refresh if older than 3 hours)
+let prefetching = false;
+async function prefetchSpots(){
+  if (prefetching || !navigator.onLine) return; prefetching = true;
+  try {
+    const spots = [...areas.map(a => center(a.pts)), ...stands.map(s => [s.lat, s.lon])];
+    const seen = new Set();
+    for (const [lat, lon] of spots){
+      const k = wxKey(lat, lon); if (seen.has(k)) continue; seen.add(k);
+      const c = wxCache[k]; if (c && Date.now() - c.at < 3*3600e3) continue;
+      try { await fetchWx(lat, lon); } catch(e){ break; }
+    }
+  } finally { prefetching = false; }
+}
+// log entries made with no signal get their weather once signal is back
+let filling = false;
+async function fillMissingWeather(){
+  if (filling || !navigator.onLine) return; filling = true;
+  try {
+    for (const e of log.filter(e => !e.wx)){
+      try { e.wx = await weatherAt(e.lat, e.lon, e.ts); saveLog(e); } catch(err){ break; }
+    }
+    if ($('p-lg').classList.contains('on')) drawLog();
+  } finally { filling = false; }
+}
+window.addEventListener('online', () => { if (!data || /No signal/.test($('status').textContent)) load(); else { prefetchSpots(); fillMissingWeather(); } });
 
 const off = () => data ? data.utc_offset_seconds : 0;
 const loc = s => new Date((s + off()) * 1000);
@@ -933,6 +993,108 @@ $('standList').onchange = e => {
   st[f] = e.target.value.trim() || (f==='name' ? st.name : ''); saveStands(st); drawSpots(); render();
 };
 
+// ---------- import / export (onX and other map apps) ----------
+const kids = (el, tag) => [...el.getElementsByTagName(tag)];
+const txt = (el, tag) => { const n = kids(el, tag)[0]; return n ? n.textContent.trim() : ''; };
+const r6 = n => +(+n).toFixed(6);
+function kmlCoords(el){
+  return el ? el.textContent.trim().split(/\s+/).map(t => t.split(',').map(Number))
+    .filter(a => a.length >= 2 && isFinite(a[0]) && isFinite(a[1])).map(([lon, lat]) => [r6(lat), r6(lon)]) : [];
+}
+function closedRing(pts){
+  if (pts.length < 4) return null;
+  const [a, b] = [pts[0], pts.at(-1)];
+  if (kmBetween(a[0], a[1], b[0], b[1]) > 0.05) return null;      // ends within ~50 m = a closed shape
+  return pts.slice(0, -1);
+}
+function parseGeo(text){
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error("That file couldn't be read");
+  const out = []; let skipped = 0;
+  for (const w of kids(doc, 'wpt')) out.push({type:'stand', name:txt(w,'name') || 'Waypoint', lat:r6(w.getAttribute('lat')), lon:r6(w.getAttribute('lon')), notes:txt(w,'desc') || txt(w,'cmt')});
+  for (const t of [...kids(doc, 'trk'), ...kids(doc, 'rte')]){
+    const pts = [...kids(t, 'trkpt'), ...kids(t, 'rtept')].map(p => [r6(p.getAttribute('lat')), r6(p.getAttribute('lon'))]);
+    const ring = closedRing(pts);
+    if (ring && ring.length >= 3) out.push({type:'area', name:txt(t,'name') || 'Area', pts:ring}); else skipped++;
+  }
+  for (const pm of kids(doc, 'Placemark')){
+    const name = txt(pm, 'name') || 'Unnamed', notes = txt(pm, 'description');
+    const poly = kids(pm, 'Polygon')[0], point = kids(pm, 'Point')[0], line = kids(pm, 'LineString')[0];
+    if (poly){
+      const outer = kids(poly, 'outerBoundaryIs')[0] || poly;
+      let pts = kmlCoords(kids(outer, 'coordinates')[0]);
+      const ring = closedRing(pts); if (ring) pts = ring;
+      if (pts.length >= 3) out.push({type:'area', name, pts}); else skipped++;
+    } else if (point){
+      const p = kmlCoords(kids(point, 'coordinates')[0])[0];
+      if (p) out.push({type:'stand', name, lat:p[0], lon:p[1], notes}); else skipped++;
+    } else if (line){
+      const ring = closedRing(kmlCoords(kids(line, 'coordinates')[0]));
+      if (ring && ring.length >= 3) out.push({type:'area', name, pts:ring}); else skipped++;
+    }
+  }
+  return {items:out, skipped};
+}
+let impItems = [];
+function isDupe(it){
+  return it.type === 'stand'
+    ? stands.some(s => s.name === it.name && kmBetween(s.lat, s.lon, it.lat, it.lon) < 0.01)
+    : areas.some(a => a.name === it.name && a.pts.length === it.pts.length);
+}
+function drawImport(msg){
+  if (!impItems.length){ $('impBox').innerHTML = msg ? `<span class="sync warn">${esc(msg)}</span>` : ''; return; }
+  $('impBox').innerHTML = `<div style="display:grid;gap:4px;max-height:260px;overflow-y:auto">${impItems.map((it, i) => `
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;min-height:36px"><input type="checkbox" data-i="${i}" ${it.dupe ? '' : 'checked'} style="width:20px;height:20px">
+    <span style="flex:1">${esc(it.name)}</span><span class="mute" style="font-size:12px">${it.type === 'area' ? 'Area · ' + acres(it.pts).toFixed(0) + ' ac' : 'Stand'}${it.dupe ? ' · already here' : ''}</span></label>`).join('')}</div>
+    ${msg ? `<span class="mute" style="font-size:13px">${esc(msg)}</span>` : ''}
+    <div class="acts" style="margin:0"><button class="ib or" id="impGo">Import checked</button><button class="ib" id="impAll">Check all</button><button class="ib" id="impNone">Clear</button><button class="ib" id="impX">Cancel</button></div>`;
+}
+$('impFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const {items, skipped} = parseGeo(await f.text());
+    impItems = items.map(it => ({...it, dupe:isDupe(it)}));
+    const nS = items.filter(i => i.type === 'stand').length, nA = items.length - nS;
+    drawImport(items.length ? `Found ${nS} waypoint${nS===1?'':'s'} and ${nA} area${nA===1?'':'s'}${skipped ? `, skipped ${skipped} open line${skipped===1?'':'s'}/track${skipped===1?'':'s'}` : ''}. Uncheck anything that isn't a stand, like rubs or scrapes.` : 'No waypoints or area shapes found in that file.');
+  } catch(err){ impItems = []; drawImport(err.message); }
+};
+$('impBox').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'impAll' || b.id === 'impNone') $('impBox').querySelectorAll('input[type=checkbox]').forEach(c => c.checked = b.id === 'impAll');
+  if (b.id === 'impX'){ impItems = []; drawImport(); }
+  if (b.id === 'impGo'){
+    const pick = [...$('impBox').querySelectorAll('input[type=checkbox]:checked')].map(c => impItems[+c.dataset.i]);
+    const ns = [], na = [];
+    for (const it of pick){
+      if (it.type === 'stand'){ const s = {id:uid(), name:it.name, lat:it.lat, lon:it.lon, deer:[], notes:it.notes || ''}; stands.push(s); ns.push(s); }
+      else { const a = {id:uid(), name:it.name, pts:it.pts}; areas.push(a); na.push(a); }
+    }
+    saveStands(...ns); saveAreas(...na); impItems = [];
+    drawSpots(); drawAreas(); render();
+    drawImport(`Imported ${ns.length} stand${ns.length===1?'':'s'} and ${na.length} area${na.length===1?'':'s'}. Set deer directions on the new stands to get wind ratings.`);
+    if (na[0]) showArea(na[0]); else if (ns[0]) setPos(ns[0].lat, ns[0].lon, true);
+    prefetchSpots();
+  }
+};
+const xesc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+function buildKml(){
+  const pm = [
+    ...areas.map(a => `<Placemark><name>${xesc(a.name)}</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${[...a.pts, a.pts[0]].map(p => p[1] + ',' + p[0] + ',0').join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`),
+    ...stands.map(s => `<Placemark><name>${xesc(s.name)}</name>${s.notes ? `<description>${xesc(s.notes)}</description>` : ''}<Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`)
+  ];
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>HuntWrx</name>\n${pm.join('\n')}\n</Document></kml>\n`;
+}
+$('expBtn').onclick = async () => {
+  if (!stands.length && !areas.length){ drawImport('Nothing to export yet. Save a stand or draw an area first.'); return; }
+  const file = new File([buildKml()], 'HuntWrx.kml', {type:'application/vnd.google-earth.kml+xml'});
+  try {
+    if (navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:'HuntWrx stands and areas'}); return; }
+  } catch(e){ if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = 'HuntWrx.kml';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  drawImport(`Saved HuntWrx.kml with ${stands.length} stand${stands.length===1?'':'s'} and ${areas.length} area${areas.length===1?'':'s'}.`);
+};
+
 // ---------- log ----------
 let lType = 'Sighting';
 $('lType').onclick = e => { const b = e.target.closest('button'); if (!b) return; lType = b.textContent; [...$('lType').children].forEach(x=>x.classList.toggle('on', x===b)); };
@@ -1051,7 +1213,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612120849';
+const APP_VERSION = '202612131034';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
