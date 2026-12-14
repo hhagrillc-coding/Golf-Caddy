@@ -79,6 +79,8 @@ td.n,th.n{text-align:right}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
 .locked{opacity:.55;pointer-events:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:99px;padding:10px 14px;font:inherit;font-weight:600}
+.chip.on{background:var(--green2);border-color:var(--green2);color:#fff}
 table.report{font-size:13px;white-space:nowrap}table.report th{position:sticky;top:0;background:var(--card);padding:8px}table.report td{padding:6px 8px}
 .msg .msgbody{white-space:pre-wrap;font-size:17px;margin-top:6px}.msg.pinned{border-color:var(--green2)}
 .msg.urgent{border-color:var(--red);background:#fbeae7}@media (prefers-color-scheme: dark){.msg.urgent{background:#3a1f1b}}
@@ -927,9 +929,16 @@ function renderAssign(){
 function to24(t){ const m=/(\d+):(\d+)\s*(AM|PM)/i.exec(t||""); if(!m) return ""; let H=Number(m[1])%12; if(/pm/i.test(m[3])) H+=12; return String(H).padStart(2,"0")+":"+m[2]; }
 function assignForm(a={}){
   const isEdit=!!a.id;
+  // New work: tick any number of drivers (each gets their own copy). Editing: one driver.
+  const picked=new Set(a.user_id?[a.user_id]:[]);
   const drv=h("select",{},h("option",{value:""},"Driver…"),drivers().map(d=>h("option",{value:d.user_id,selected:a.user_id===d.user_id},d.display_name)));
-  const truck=h("select",{},h("option",{value:""},"Truck…"),S.trucks.map(t=>h("option",{value:t.id,selected:a.truck===t.id},t.label||t.id)));
+  const truck=h("select",{},h("option",{value:""},isEdit?"Truck…":"Each driver's own truck"),S.trucks.map(t=>h("option",{value:t.id,selected:isEdit&&a.truck===t.id},t.label||t.id)));
   drv.onchange=()=>{ const d=drivers().find(d=>d.user_id===drv.value); if(d?.default_truck&&!truck.value) truck.value=d.default_truck; };
+  const chips=h("div",{class:"chips"});
+  const drawChips=()=>{ chips.replaceChildren(...drivers().map(d=>h("button",{type:"button",class:"chip"+(picked.has(d.user_id)?" on":""),onclick:()=>{ picked.has(d.user_id)?picked.delete(d.user_id):picked.add(d.user_id); drawChips(); }},
+      (picked.has(d.user_id)?"✓ ":"")+d.display_name+(d.default_truck?" · "+d.default_truck:""))),
+    drivers().length>1?h("button",{type:"button",class:"chip",onclick:()=>{ const all=drivers().every(d=>picked.has(d.user_id)); drivers().forEach(d=>all?picked.delete(d.user_id):picked.add(d.user_id)); drawChips(); }},drivers().every(d=>picked.has(d.user_id))?"Clear all":"All drivers"):null); };
+  drawChips();
   const date=h("input",{type:"date",value:a.work_date||AS.date});
   const material=h("input",{placeholder:"Material",value:a.material||""});
   const origin=h("input",{placeholder:"Load at",value:a.origin||""});
@@ -941,28 +950,32 @@ function assignForm(a={}){
   const picker=customerJobPicker(a,({jobRow})=>{ if(!jobRow) return; if(jobRow.material) material.value=jobRow.material; if(jobRow.origin) origin.value=jobRow.origin; if(jobRow.destination) dest.value=jobRow.destination; if(jobRow.unit) unit.value=jobRow.unit; });
   const save=async()=>{
     const cj=picker.get();
-    if(!drv.value) return toast("Pick a driver"); if(!cj.customer) return toast("Pick a customer");
+    const who=isEdit?(drv.value?[drv.value]:[]):[...picked];
+    if(!who.length) return toast("Pick at least one driver"); if(!cj.customer) return toast("Pick a customer");
     const t=start.value;
-    const row={ work_date:date.value||AS.date, user_id:drv.value, truck:truck.value||null, customer:cj.customer, job:cj.job||null,
+    const row={ work_date:date.value||AS.date, truck:truck.value||null, customer:cj.customer, job:cj.job||null,
       material:material.value.trim()||null, origin:origin.value.trim()||null, destination:dest.value.trim()||null, unit:unit.value,
       loads_planned:loads.value===""?null:Number(loads.value),
       start_time:t?new Date("2000-01-01T"+t).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):(isEdit?a.start_time:null),
       notes:notes.value.trim()||null, updated_at:new Date().toISOString() };
-    const res=isEdit?await sb.from("hh_assignments").update(row).eq("id",a.id):await sb.from("hh_assignments").insert(row);
+    const res=isEdit
+      ? await sb.from("hh_assignments").update({...row,user_id:who[0]}).eq("id",a.id)
+      : await sb.from("hh_assignments").insert(who.map(id=>({...row,user_id:id,truck:row.truck||drivers().find(d=>d.user_id===id)?.default_truck||null})));
     if(res.error) return toast(res.error.message);
-    toast(isEdit?"Assignment updated":"Assigned"); AS.date=row.work_date; loadAssign();
+    toast(isEdit?"Assignment updated":"Assigned to "+who.length+" driver"+(who.length>1?"s":"")); AS.date=row.work_date; loadAssign();
   };
   $app().replaceChildren(h("div",{class:"card"},
     h("h2",{},isEdit?"Edit assignment":"Assign work"),
     h("label",{},"Date"),date,
-    h("div",{class:"row"},h("div",{},h("label",{},"Driver"),drv),h("div",{},h("label",{},"Truck"),truck)),
+    isEdit?h("div",{class:"row"},h("div",{},h("label",{},"Driver"),drv),h("div",{},h("label",{},"Truck"),truck))
+      :[h("label",{},"Drivers (tap to pick one or more)"),chips,h("label",{},"Truck"),truck],
     picker,
     h("label",{},"Material"),material,
     h("div",{class:"row",style:"margin-top:8px"},origin,dest),
     h("div",{class:"row",style:"margin-top:8px"},loads,unit),
     h("label",{},"Start time"),start,
     h("label",{},"Notes"),notes,
-    h("button",{class:"btn",onclick:save},isEdit?"Save":"Assign"),
+    h("button",{class:"btn",onclick:save},isEdit?"Save":"Assign work"),
     h("button",{class:"btn alt",onclick:loadAssign},"Cancel")));
   window.scrollTo(0,0);
 }
