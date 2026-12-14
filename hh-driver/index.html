@@ -79,6 +79,7 @@ td.n,th.n{text-align:right}
 .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:30;display:flex;align-items:center;justify-content:center}
 .lightbox img{max-width:100%;max-height:100%}
 .locked{opacity:.55;pointer-events:none}
+table.report{font-size:13px;white-space:nowrap}table.report th{position:sticky;top:0;background:var(--card);padding:8px}table.report td{padding:6px 8px}
 .msg .msgbody{white-space:pre-wrap;font-size:17px;margin-top:6px}.msg.pinned{border-color:var(--green2)}
 .msg.urgent{border-color:var(--red);background:#fbeae7}@media (prefers-color-scheme: dark){.msg.urgent{background:#3a1f1b}}
 nav button{position:relative}.badge{position:absolute;top:4px;left:calc(50% + 6px);background:var(--red);color:#fff;font-style:normal;font-size:11px;font-weight:800;min-width:18px;height:18px;line-height:18px;border-radius:9px;padding:0 5px}
@@ -1137,8 +1138,8 @@ function renderOffice(){
       Object.keys(byTruck).length?h("table",{},h("thead",{},h("tr",{},h("th",{},"Truck"),h("th",{class:"n"},"Days"),h("th",{class:"n"},"Loads"),h("th",{class:"n"},"Tons"),h("th",{class:"n"},"Fuel"),h("th",{class:"n"},"Parts"))),
         h("tbody",{},Object.entries(byTruck).sort().map(([k,v])=>h("tr",{},h("td",{},k),h("td",{class:"n"},v.days),h("td",{class:"n"},v.loads),h("td",{class:"n"},num(v.tons,1)),h("td",{class:"n"},money(v.fuel)),h("td",{class:"n"},money(v.parts)))))):h("p",{class:"muted"},"Nothing logged this week."),
       h("div",{class:"row"},
-        h("button",{class:"btn alt",onclick:exportLoads},"⬇ Loads CSV"),
-        h("button",{class:"btn alt",onclick:exportExpenses},"⬇ Receipts CSV"))
+        h("button",{class:"btn alt",onclick:exportLoads},"📄 Loads"),
+        h("button",{class:"btn alt",onclick:exportExpenses},"📄 Receipts"))
     ),
     h("div",{class:"card"},h("h2",{},"Driver days"),
       O.shifts.length?O.shifts.map(s=>officeDay(s)):h("p",{class:"muted"},"No days this week."),
@@ -1321,21 +1322,59 @@ function officeDay(s){
   return h("div",{},row,box);
 }
 function csvCell(v){ v=v==null?"":String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
-function download(name, rows){
-  if(needsBrowser("Downloading spreadsheets")) return;
-  const csv=rows.map(r=>r.map(csvCell).join(",")).join("\n");
-  const a=h("a",{href:URL.createObjectURL(new Blob([csv],{type:"text/csv"})),download:name}); document.body.append(a); a.click(); a.remove();
+// Reports open inside the app (no file handed to another app). From there: copy, save as Excel, or share.
+function loadXLSX(){ return window.XLSX?Promise.resolve(window.XLSX):new Promise((ok,no)=>{ const sc=document.createElement("script"); sc.src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"; sc.onload=()=>ok(window.XLSX); sc.onerror=()=>no(new Error("Couldn't load the Excel maker – check signal")); document.head.append(sc); }); }
+async function xlsxFile(name, rows){
+  const X=await loadXLSX();
+  const data=rows.map((r,i)=>i===0?r:r.map(v=>(v!==""&&v!=null&&!isNaN(v)&&typeof v!=="boolean")?Number(v):(v??"")));
+  const ws=X.utils.aoa_to_sheet(data);
+  ws["!cols"]=rows[0].map((_,c)=>({wch:Math.min(40,Math.max(8,...rows.map(r=>String(r[c]??"").length+2)))}));
+  const wb=X.utils.book_new(); X.utils.book_append_sheet(wb,ws,"Report");
+  const buf=X.write(wb,{bookType:"xlsx",type:"array"});
+  return new File([buf],name,{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function download(name, rows, title){
+  const xname=name.replace(/\.csv$/,".xlsx");
+  const prev=document.getElementById("app").cloneNode(true);
+  const back=()=>{ S.tab==="office"?renderOffice():go(S.tab); };
+  const msg=h("div");
+  const tsv=rows.map(r=>r.map(v=>String(v??"").replace(/[\t\n]/g," ")).join("\t")).join("\n");
+  const total=(col)=>{ const i=rows[0].indexOf(col); if(i<0) return null; return rows.slice(1).reduce((a,r)=>a+(Number(r[i])||0),0); };
+  const amt=total("Amount"), qty=total("Quantity");
+  const canShare=!!(navigator.canShare&&navigator.share);
+  $app().replaceChildren(
+    h("div",{class:"card"},
+      h("h2",{},title||xname.replace(/\.xlsx$/,"")),
+      h("div",{class:"muted"},(rows.length-1)+" row"+(rows.length===2?"":"s")+(amt!=null?" · Total "+money(amt):"")+(qty!=null&&title&&/load/i.test(title)?" · "+(rows.length-1)+" loads":"")),
+      h("button",{class:"btn",onclick:async e=>{
+        const btn=e.currentTarget; btn.disabled=true; btn.textContent="Making Excel file…";
+        try{
+          const f=await xlsxFile(xname,rows);
+          if(canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f],title:xname}).catch(()=>{}); }
+          else { const a=h("a",{href:URL.createObjectURL(f),download:xname}); document.body.append(a); a.click(); a.remove(); }
+        }catch(err){ toast(err.message); }
+        btn.disabled=false; btn.textContent=canShare?"Share / save as Excel":"Save as Excel";
+      }},canShare?"Share / save as Excel":"Save as Excel"),
+      h("button",{class:"btn alt",onclick:async()=>{ try{ await navigator.clipboard.writeText(tsv); toast("Copied – paste into Excel, Google Sheets, Notes or a Claude chat"); }catch(_){ toast("Couldn't copy on this phone"); } }},"Copy table"),
+      h("button",{class:"btn alt",onclick:back},"← Back"),
+      h("p",{class:"muted"},canShare?"Share lets you pick Excel, Numbers, Files, Mail, Messages or the Claude app.":"")),
+    h("div",{class:"card",style:"padding:0;overflow:auto;max-height:70vh"},
+      rows.length>1?h("table",{class:"report"},
+        h("thead",{},h("tr",{},rows[0].map(c=>h("th",{},c)))),
+        h("tbody",{},rows.slice(1).map(r=>h("tr",{},r.map((v,i)=>h("td",{class:(typeof v==="number"||(v!==""&&v!=null&&!isNaN(v)))?"n":""},(/amount/i.test(rows[0][i])&&v!==""&&v!=null)?money(v):(v??"")))))))
+      :h("p",{class:"muted",style:"padding:14px"},"Nothing for this week.")));
+  window.scrollTo(0,0);
 }
 function exportLoads(){
   const rows=[["Date","Driver","Truck","Load #","Ticket #","Time","Customer","Job","Material","Origin","Destination","Quantity","Unit","Net lbs"]];
   for(const s of S.office.shifts){ for(const l of (s.haul_log?.loads||[])) rows.push([s.work_date,memberName(s.user_id),s.truck,l.n,l.ticket_number,l.time,l.customer,l.job,l.material,l.origin,l.destination,l.quantity,l.unit,l.net_lbs]); }
-  download(`HH-Agri-loads-${S.office.ws}.csv`, rows);
+  download(`HH-Agri-loads-${S.office.ws}.csv`, rows, "Loads – week of "+fmtDate(S.office.ws));
 }
 function exportExpenses(){
   const rows=[["Date","Driver","Truck","Type","Vendor","Gallons","Amount","Category","Note"]];
   for(const s of S.office.shifts) for(const x of s.manual_expenses||[]) rows.push([s.work_date,memberName(s.user_id),s.truck,x.type,x.vendor,x.gallons,x.amount,"typed in",x.note]);
   for(const u of S.office.uploads.filter(u=>u.kind!=="ticket"&&u.status!=="saved")) rows.push([u.work_date,memberName(u.user_id),u.truck,u.kind,u.vendor,u.gallons,u.amount,u.extracted?.category||u.extracted?.fuel_type||"",u.note]);
-  download(`HH-Agri-receipts-${S.office.ws}.csv`, rows);
+  download(`HH-Agri-receipts-${S.office.ws}.csv`, rows, "Receipts – week of "+fmtDate(S.office.ws));
 }
 
 /* ---------- invoices (owner only) ---------- */
