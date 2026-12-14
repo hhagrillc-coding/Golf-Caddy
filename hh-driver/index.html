@@ -352,7 +352,16 @@ document.addEventListener("visibilitychange",()=>{
   const away=Date.now()-hiddenAt;
   if(S.date!==todayStr() && (away>5*60*1000 || S.lastToday!==todayStr())){ S.date=todayStr(); if(S.tab==="today") loadToday(); }
 });
+function photoDateRow(){
+  const pd=S.photoDate||S.date;
+  const inp=h("input",{type:"date",value:pd,max:todayStr(),style:"flex:1"});
+  pickerInput(inp, v=>{ if(v && v!==(S.photoDate||S.date)){ S.photoDate=v; renderToday(); } });
+  return h("div",{class:"row",style:"align-items:center;margin-bottom:10px"},
+    h("div",{style:"flex:none;font-weight:600"},"Photo date"),inp,
+    pd!==S.date?h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{ S.photoDate=null; renderToday(); }},"Reset"):null);
+}
 async function loadToday(){
+  S.photoDate=null;
   S.lastToday=todayStr();
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
   const { data } = await sb.from("hh_shifts").select("*").eq("user_id",S.user.id).eq("work_date",S.date).order("created_at").limit(1);
@@ -373,6 +382,14 @@ async function ensureShift(){
   const { data, error } = await sb.from("hh_shifts").insert({ work_date:S.date, truck:S.member.default_truck || defaultTruckFor(S.member.display_name) }).select().single();
   if(error) throw error; S.shift=data; return data;
 }
+async function myShiftFor(date){
+  if(S.shift && S.shift.work_date===date) return S.shift;
+  const { data } = await sb.from("hh_shifts").select("*").eq("user_id",S.user.id).eq("work_date",date).order("created_at").limit(1);
+  if(data?.[0]) return data[0];
+  const r = await sb.from("hh_shifts").insert({ work_date:date, truck:(S.shift?.truck)||S.member.default_truck||defaultTruckFor(S.member.display_name) }).select().single();
+  if(r.error) throw r.error; return r.data;
+}
+function closedFor(sh, kind){ return kind==="ticket" && (sh.submitted_at||sh.approved_at); }
 function defaultTruckFor(name){ const n=(name||"").toLowerCase(); const t=S.trucks.find(t=>(t.label||"").toLowerCase().includes(n.split(" ")[0])); return t?.id || S.trucks[0]?.id || null; }
 async function saveShift(patch){
   await ensureShift();
@@ -420,6 +437,7 @@ function renderToday(){
     ),
     h("div",{class:"card"},
       h("h2",{},"Add photos"),
+      photoDateRow(),
       h("div",{class:"grid4"},final?upTiles.filter((_,i)=>Object.keys(KINDS)[i]!=="ticket"):upTiles),
       h("p",{class:"muted"},final?"Ticket photos are closed for this day. You can still add fuel, parts and other receipts.":"Snap each ticket and receipt so the office has a copy, then type the numbers in below."),
       h("h3",{},"Today's photos ("+S.uploads.length+")"), list
@@ -484,6 +502,7 @@ function uploadItem(u){
       canEdit?h("div",{style:"margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"},
         AI_ON?h("button",{class:"btn alt small",onclick:()=>reread(u)},"Re-read"):null,
         h("button",{class:"btn alt small",onclick:()=>addNote(u)},"Note"),
+        MODE==="driver"?h("button",{class:"btn alt small",onclick:()=>movePhoto(u)},"Date"):null,
         h("button",{class:"btn alt small",onclick:()=>delUpload(u)},"Delete")):null
     ));
 }
@@ -491,21 +510,26 @@ function lightbox(url){ const lb=h("div",{class:"lightbox",onclick:()=>lb.remove
 async function handleFiles(kind, files, input){
   if(!files.length) return;
   input.value="";
-  try{ await ensureShift(); }catch(e){ return toast(e.message); }
+  const pdate=S.photoDate||S.date;
+  if(pdate>todayStr()) return toast("Photo date can't be in the future");
+  let target;
+  try{ target = pdate===S.date ? await ensureShift() : await myShiftFor(pdate); }catch(e){ return toast(e.message); }
+  if(closedFor(target,kind)) return toast(fmtDate(pdate)+" is already submitted – ask the office, or pick another date");
   for(const f of files){
     try{
       const blob=await resizeImage(f);
       const ext = (blob.type==="application/pdf")?"pdf":(blob.type==="image/png"?"png":"jpg");
-      const path=`${S.user.id}/${S.date}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
+      const path=`${S.user.id}/${pdate}/${kind}-${Date.now()}-${Math.random().toString(36).slice(2,7)}.${ext}`;
       const up=await sb.storage.from("hh-agri").upload(path, blob, { contentType: blob.type||"image/jpeg", upsert:false });
       if(up.error) throw up.error;
-      const { data:row, error } = await sb.from("hh_uploads").insert({ shift_id:S.shift.id, work_date:S.date, truck:S.shift.truck, kind, storage_path:path, status:AI_ON?"new":"saved" }).select().single();
+      const { data:row, error } = await sb.from("hh_uploads").insert({ shift_id:target.id, work_date:pdate, truck:target.truck, kind, storage_path:path, status:AI_ON?"new":"saved" }).select().single();
       if(error) throw error;
-      S.uploads.push(row); await loadThumbs([row]); renderToday();
+      if(pdate===S.date){ S.uploads.push(row); await loadThumbs([row]); renderToday(); }
       if(AI_ON) callAI({action:"extract",upload_id:row.id}).then(r=>{ replaceUpload(r.upload); }).catch(e=>{ replaceUpload({...row,status:"error",extracted:{error:e.message}}); });
     }catch(e){ toast("Upload failed: "+(e.message||e)); }
   }
-  if(!AI_ON) toast(kind==="ticket"?"Photo saved – now type the load in below":"Photo saved – add the amount under Fuel & expenses below");
+  if(pdate!==S.date) toast("Photo saved to "+fmtDate(pdate)+". Use ◀ ▶ to go to that day and type it in.");
+  else if(!AI_ON) toast(kind==="ticket"?"Photo saved – now type the load in below":"Photo saved – add the amount under Fuel & expenses below");
 }
 function replaceUpload(u){
   const i=S.uploads.findIndex(x=>x.id===u.id); if(i>=0){ S.uploads[i]=u; if(S.tab==="today") renderToday(); }
@@ -513,6 +537,29 @@ function replaceUpload(u){
 }
 async function reread(u){ replaceUpload({...u,status:"new"}); try{ const r=await callAI({action:"extract",upload_id:u.id}); replaceUpload(r.upload);}catch(e){ replaceUpload({...u,status:"error",extracted:{error:e.message}}); } }
 async function addNote(u){ const n=prompt("Note for this photo (e.g. 'load 3, Y Camp', 'DEF only')",u.note||""); if(n==null) return; const {data}=await sb.from("hh_uploads").update({note:n}).eq("id",u.id).select().single(); if(data) replaceUpload(data); }
+function movePhoto(u){
+  const inp=h("input",{type:"date",value:u.work_date,max:todayStr()});
+  const box=h("div",{class:"lightbox",style:"align-items:flex-end"},
+    h("div",{class:"card",style:"width:100%;max-width:520px;margin:0 auto calc(env(safe-area-inset-bottom) + 12px);border-radius:16px",onclick:e=>e.stopPropagation()},
+      h("h2",{},"Move photo to another day"),
+      h("p",{class:"muted"},"Pick the day this "+(KINDS[u.kind]?.[1]||"photo").toLowerCase()+" belongs to."),
+      inp,
+      h("button",{class:"btn",onclick:async()=>{
+        const d=inp.value; if(!d||d===u.work_date){ box.remove(); return; }
+        if(d>todayStr()) return toast("Can't be in the future");
+        try{
+          const target=await myShiftFor(d);
+          if(closedFor(target,u.kind)) return toast(fmtDate(d)+" is already submitted – ask the office");
+          const { error } = await sb.from("hh_uploads").update({ shift_id:target.id, work_date:d, truck:target.truck }).eq("id",u.id);
+          if(error) throw error;
+          S.uploads=S.uploads.filter(x=>x.id!==u.id); box.remove();
+          toast("Moved to "+fmtDate(d)); renderToday();
+        }catch(e){ toast(e.message||String(e)); }
+      }},"Move photo"),
+      h("button",{class:"btn alt",onclick:()=>box.remove()},"Cancel")));
+  box.addEventListener("click",()=>box.remove());
+  document.body.append(box);
+}
 async function delUpload(u){ if(!confirm("Delete this photo?")) return;
   await sb.storage.from("hh-agri").remove([u.storage_path]);
   const { error } = await sb.from("hh_uploads").delete().eq("id",u.id); if(error) return toast(error.message);
