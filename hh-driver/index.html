@@ -456,12 +456,17 @@ function renderToday(){
         h("div",{class:"hide"},dateIn)),
       h("button",{class:"btn alt arrow","aria-label":"Next day",disabled:isToday,onclick:()=>shiftDay(1)},"▶"));
   const nUnread=unreadCount();
+  const nNew=newWorkCount();
+  const workBanner=nNew?h("div",{class:"card msg",style:"cursor:pointer;border-color:var(--amber);background:#fbefd6;color:#6b4700",onclick:e=>{ S.newWork=0; const c=document.getElementById("upcomingCard")||document.querySelector(".card[data-work]"); e.currentTarget.remove(); (c||document.body).scrollIntoView({behavior:"smooth"}); }},
+    h("div",{class:"t"},"📌 New work assigned to you"),h("div",{style:"font-size:13px"},"Tap to see it")):null;
   const boardBanner=h("div",{id:"boardBanner",class:"card msg urgent"+(nUnread?"":" hide"),style:"cursor:pointer",onclick:()=>go("board")},
     h("div",{class:"t"},"📣 "+nUnread+" new message"+(nUnread>1?"s":"")+" from the office"),h("div",{class:"muted"},"Tap to read"));
   $app().replaceChildren(
+    workBanner,
     boardBanner,
     dayNav,
     assignmentCard(),
+    upcomingCard(),
     approved?h("div",{class:"card submitted"},
       h("div",{class:"t"},"✅ Approved by the office"),
       h("div",{class:"muted"},"Hours and loads are final. You can still add fuel and parts receipts below.")):
@@ -895,9 +900,23 @@ async function buildFor(shift){
 }
 
 /* ---------- work assignments ---------- */
+function upcomingCard(){
+  if(S.date!==todayStr()) return null;
+  const list=S.upcoming||[]; if(!list.length) return null;
+  const card=h("div",{class:"card",id:"upcomingCard",style:"border-color:var(--amber)"},
+    h("h2",{},"📅 Coming up"),
+    list.map(a=>h("div",{class:"item"},h("div",{class:"body"},
+      h("div",{class:"t"},fmtDate(a.work_date)+" · "+jobLabel(a)+" ",a.status==="assigned"?h("span",{class:"pill amber"},"new"):null),
+      h("div",{class:"muted"},[a.material,(a.origin||a.destination)?(a.origin||"?")+" → "+(a.destination||"?"):null,a.truck&&"Truck "+a.truck,a.start_time&&"Start "+a.start_time,a.loads_planned&&a.loads_planned+" loads"].filter(Boolean).join(" · ")),
+      a.address?h("div",{class:"muted"},"📍 "+a.address):null,
+      a.notes?h("div",{class:"flag",style:"background:var(--soft);color:var(--ink)"},a.notes):null,
+      a.address?navButton(a.address):null))));
+  return card;
+}
+function newWorkCount(){ return S.newWork||0; }
 function assignmentCard(){
   const list=myAssignments(); if(!list.length) return null;
-  return h("div",{class:"card",style:"border-color:var(--amber)"},
+  return h("div",{class:"card","data-work":"1",style:"border-color:var(--amber)"},
     h("h2",{},"📌 Your work for "+(S.date===todayStr()?"today":fmtDate(S.date))),
     list.map(a=>h("div",{class:"item"},h("div",{class:"body"},
       h("div",{class:"t"},jobLabel(a)+(a.status==="done"?" ✔":"")),
@@ -915,10 +934,20 @@ async function useAssignment(a){
   await saveManual(S.shift,patch);
   toast("Now hauling for "+jobLabel(a)); renderToday();
 }
+async function loadUpcoming(){
+  const t=todayStr();
+  const { data } = await sb.from("hh_assignments").select("*").eq("user_id",S.user.id).gt("work_date",t).lte("work_date",addDays(t,14)).neq("status","cancelled").order("work_date").order("created_at");
+  S.upcoming=data||[];
+}
 async function loadMyAssignments(){
-  const { data } = await sb.from("hh_assignments").select("*").eq("user_id",S.user.id).eq("work_date",S.date).neq("status","cancelled").order("created_at");
+  const [{ data }] = await Promise.all([
+    sb.from("hh_assignments").select("*").eq("user_id",S.user.id).eq("work_date",S.date).neq("status","cancelled").order("created_at"),
+    loadUpcoming()]);
   S.assignments=data||[];
-  for(const a of S.assignments) if(a.status==="assigned") sb.rpc("hh_assignment_status",{a_id:a.id,new_status:"seen"}).then(()=>{a.status="seen";});
+  // remember what's new before marking it seen, so the banner shows this visit
+  const fresh=[...S.assignments,...(S.upcoming||[])].filter(a=>a.status==="assigned");
+  if(fresh.length) S.newWork=fresh.length;
+  for(const a of fresh) sb.rpc("hh_assignment_status",{a_id:a.id,new_status:"seen"}).then(()=>{a.status="seen";});
 }
 
 /* office: Assign tab */
@@ -1068,7 +1097,13 @@ function unreadCount(){
 }
 async function refreshBadge(){
   if(MODE!=="driver"||!S.member) return;
-  try{ await loadBoardData(); }catch(_){ return; }
+  const before=(S.upcoming||[]).map(a=>a.id+a.status).join()+"|"+(S.assignments||[]).map(a=>a.id).join();
+  try{ await loadBoardData(); await loadUpcoming();
+    if(S.date){ const { data } = await sb.from("hh_assignments").select("*").eq("user_id",S.user.id).eq("work_date",S.date).neq("status","cancelled").order("created_at"); S.assignments=data||[]; }
+  }catch(_){ return; }
+  const after=(S.upcoming||[]).map(a=>a.id+a.status).join()+"|"+(S.assignments||[]).map(a=>a.id).join();
+  const typing=document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if(before!==after && S.tab==="today" && !typing){ renderToday(); renderShell(); return; }
   renderShell();
   if(S.tab==="today"){ const ban=document.getElementById("boardBanner"); const n=unreadCount();
     if(ban){ ban.classList.toggle("hide",!n); ban.querySelector(".t").textContent="📣 "+n+" new message"+(n>1?"s":"")+" from the office"; } }
