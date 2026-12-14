@@ -655,7 +655,37 @@ async function uploadsFor(shift){
 }
 function driverNameFor(shift){ return shift.user_id===S.user.id ? S.member.display_name : memberName(shift.user_id); }
 
+// Office: any customer or job typed in by hand gets saved to the list for next time
+async function rememberJob(cj, extra={}){
+  if(S.member?.role!=="admin" || !cj?.customer) return;
+  const name=cj.customer.trim(); if(!name) return;
+  let c=(S.customers||[]).find(x=>x.name.toLowerCase()===name.toLowerCase());
+  if(!c){ const r=await sb.from("hh_customers").insert({name}).select().single(); if(r.error) return; c=r.data; }
+  else if(!c.active){ await sb.from("hh_customers").update({active:true}).eq("id",c.id); }
+  const jn=(cj.job||"").trim();
+  if(jn && !(S.jobs||[]).some(j=>j.customer_id===c.id && j.name.toLowerCase()===jn.toLowerCase())){
+    await sb.from("hh_jobs").insert({customer_id:c.id,name:jn,material:extra.material||null,origin:extra.origin||null,destination:extra.destination||null,address:extra.address||null,unit:extra.unit||"tons"});
+  } else if(jn){
+    const j=(S.jobs||[]).find(j=>j.customer_id===c.id && j.name.toLowerCase()===jn.toLowerCase());
+    if(j && !j.active) await sb.from("hh_jobs").update({active:true}).eq("id",j.id);
+  }
+  await loadCustomers();
+}
 function jobsFor(customerName){ const c=(S.customers||[]).find(c=>c.name===customerName); return c?(S.jobs||[]).filter(j=>j.customer_id===c.id&&j.active):[]; }
+function navigateTo(addr){
+  const q=encodeURIComponent(addr);
+  const open=url=>{ box.remove(); const a=h("a",{href:url,target:"_blank",rel:"noopener"}); document.body.append(a); a.click(); a.remove(); };
+  const box=h("div",{class:"lightbox",style:"align-items:flex-end"},
+    h("div",{class:"card",style:"width:100%;max-width:520px;margin:0 auto calc(env(safe-area-inset-bottom) + 12px);border-radius:16px",onclick:e=>e.stopPropagation()},
+      h("h2",{},"Navigate to job"),
+      h("p",{class:"muted"},"📍 "+addr),
+      h("button",{class:"btn",onclick:()=>open("https://maps.apple.com/?daddr="+q+"&dirflg=d")},"Apple Maps"),
+      h("button",{class:"btn",onclick:()=>open("https://www.google.com/maps/dir/?api=1&destination="+q+"&travelmode=driving")},"Google Maps"),
+      h("button",{class:"btn alt",onclick:()=>box.remove()},"Cancel")));
+  box.addEventListener("click",()=>box.remove());
+  document.body.append(box);
+}
+function navButton(addr){ return h("button",{class:"btn small",style:"margin:6px 6px 0 0",onclick:()=>navigateTo(addr)},"🧭 Navigate to job"); }
 function myAssignments(){ return (S.assignments||[]).filter(a=>a.status!=="cancelled"); }
 function stickyJob(shift){
   if(shift?.current_job?.customer) return shift.current_job;
@@ -723,7 +753,7 @@ function loadForm(shift, existing, done){
     const list=[...(shift.manual_loads||[])]; const i=list.findIndex(x=>x.id===row.id);
     if(i>=0) list[i]=row; else list.push(row);
     const cur={customer:row.customer,job:row.job,material:row.material,origin:row.origin,destination:row.destination,unit:row.unit};
-    if(await saveManual(shift,{manual_loads:list,current_job:cur})){ toast(i>=0?"Load updated":"Load added"); done(); }
+    if(await saveManual(shift,{manual_loads:list,current_job:cur})){ await rememberJob(cur,cur); toast(i>=0?"Load updated":"Load added"); done(); }
   };
   return h("div",{class:"card",style:"border-color:var(--green2)"},
     h("h2",{},existing?"Edit load":"Add a load"),
@@ -739,8 +769,10 @@ function loadForm(shift, existing, done){
 function currentJobBar(shift, rerender){
   const cj=stickyJob(shift);
   const box=h("div",{class:"jobbar"});
+  const jobAddr = cj.address || jobsFor(cj.customer).find(j=>j.name===cj.job)?.address || myAssignments().find(a=>a.customer===cj.customer&&a.job===cj.job&&a.address)?.address;
   const show=()=>box.replaceChildren(
-    h("div",{},h("div",{class:"muted"},"Hauling for"),h("b",{},jobLabel(cj)||"No customer picked yet")),
+    h("div",{},h("div",{class:"muted"},"Hauling for"),h("b",{},jobLabel(cj)||"No customer picked yet"),
+      jobAddr?h("div",{},navButton(jobAddr)):null),
     h("button",{class:"btn alt small",onclick:edit},cj.customer?"Change":"Pick"));
   const edit=()=>{
     let sel={...cj};
@@ -871,7 +903,9 @@ function assignmentCard(){
       h("div",{class:"t"},jobLabel(a)+(a.status==="done"?" ✔":"")),
       h("div",{class:"muted"},[a.material,(a.origin||a.destination)?(a.origin||"?")+" → "+(a.destination||"?"):null].filter(Boolean).join(" · ")),
       h("div",{class:"muted"},[a.truck&&"Truck "+a.truck,a.start_time&&"Start "+a.start_time,a.loads_planned&&a.loads_planned+" loads planned"].filter(Boolean).join(" · ")),
+      a.address?h("div",{class:"muted"},"📍 "+a.address):null,
       a.notes?h("div",{class:"flag",style:"background:var(--soft);color:var(--ink)"},a.notes):null,
+      a.address?navButton(a.address):null,
       S.shift?.submitted_at?null:h("button",{class:"btn alt small",style:"margin-top:6px",onclick:()=>useAssignment(a)},"Use this job for my loads")))));
 }
 async function useAssignment(a){
@@ -916,12 +950,14 @@ function renderAssign(){
       (byDriver[d.user_id]||[]).length?(byDriver[d.user_id]).map(a=>h("div",{class:"item"},h("div",{class:"body"},
         h("div",{class:"t"},jobLabel(a)+" ",statusPill(a.status)),
         h("div",{class:"muted"},[a.material,(a.origin||a.destination)?(a.origin||"?")+" → "+(a.destination||"?"):null,a.truck&&"Truck "+a.truck,a.start_time&&"Start "+a.start_time,a.loads_planned&&a.loads_planned+" loads"].filter(Boolean).join(" · ")),
+        a.address?h("div",{class:"muted"},"📍 "+a.address):null,
         a.notes?h("div",{class:"muted"},"Note: "+a.notes):null,
         h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"},
           h("button",{class:"btn alt small",onclick:()=>assignForm(a)},"Edit"),
           h("button",{class:"btn alt small",onclick:async()=>{ const {id,created_at,updated_at,seen_at,status,...copy}=a; const {error}=await sb.from("hh_assignments").insert({...copy,work_date:addDays(a.work_date,1)}); if(error) return toast(error.message); toast("Copied to "+fmtDate(addDays(a.work_date,1))); }},"Copy to next day"),
-          a.status!=="cancelled"?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Cancel this assignment?")) return; await sb.from("hh_assignments").update({status:"cancelled",updated_at:new Date().toISOString()}).eq("id",a.id); loadAssign(); }},"Cancel"):
-            h("button",{class:"btn alt small",onclick:async()=>{ await sb.from("hh_assignments").delete().eq("id",a.id); loadAssign(); }},"Delete")))))
+          h("button",{class:"btn alt small",style:"color:var(--red)",onclick:async()=>{
+            if(!confirm("Delete this assignment for "+(drivers().find(d=>d.user_id===a.user_id)?.display_name||"this driver")+"? It disappears from their app.")) return;
+            const {error}=await sb.from("hh_assignments").delete().eq("id",a.id); if(error) return toast(error.message); toast("Assignment deleted"); loadAssign(); }},"Delete")))))
       :h("p",{class:"muted"},"Nothing assigned."),
       h("button",{class:"btn alt small",style:"margin-top:8px",onclick:()=>assignForm({user_id:d.user_id,truck:d.default_truck})},"＋ Assign "+d.display_name.split(" ")[0]))),
     drivers().length?null:h("div",{class:"card muted"},"Add drivers in Drivers & days first."));
@@ -943,18 +979,19 @@ function assignForm(a={}){
   const material=h("input",{placeholder:"Material",value:a.material||""});
   const origin=h("input",{placeholder:"Load at",value:a.origin||""});
   const dest=h("input",{placeholder:"Dump at",value:a.destination||""});
+  const addr=h("input",{placeholder:"Job address (drivers get a Navigate button)",value:a.address||"",autocomplete:"street-address"});
   const unit=h("select",{},LOAD_UNITS.map(u=>h("option",{value:u,selected:(a.unit||"tons")===u},u)));
   const loads=h("input",{type:"number",inputmode:"numeric",placeholder:"Loads planned",value:a.loads_planned??""});
   const start=h("input",{type:"time",value:to24(a.start_time)});
   const notes=h("textarea",{placeholder:"Instructions for the driver (gate code, who to call, where to wait…)",value:a.notes||""});
-  const picker=customerJobPicker(a,({jobRow})=>{ if(!jobRow) return; if(jobRow.material) material.value=jobRow.material; if(jobRow.origin) origin.value=jobRow.origin; if(jobRow.destination) dest.value=jobRow.destination; if(jobRow.unit) unit.value=jobRow.unit; });
+  const picker=customerJobPicker(a,({jobRow})=>{ if(!jobRow) return; if(jobRow.material) material.value=jobRow.material; if(jobRow.origin) origin.value=jobRow.origin; if(jobRow.destination) dest.value=jobRow.destination; if(jobRow.unit) unit.value=jobRow.unit; addr.value=jobRow.address||addr.value; });
   const save=async()=>{
     const cj=picker.get();
     const who=isEdit?(drv.value?[drv.value]:[]):[...picked];
     if(!who.length) return toast("Pick at least one driver"); if(!cj.customer) return toast("Pick a customer");
     const t=start.value;
     const row={ work_date:date.value||AS.date, truck:truck.value||null, customer:cj.customer, job:cj.job||null,
-      material:material.value.trim()||null, origin:origin.value.trim()||null, destination:dest.value.trim()||null, unit:unit.value,
+      material:material.value.trim()||null, origin:origin.value.trim()||null, destination:dest.value.trim()||null, address:addr.value.trim()||null, unit:unit.value,
       loads_planned:loads.value===""?null:Number(loads.value),
       start_time:t?new Date("2000-01-01T"+t).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"}):(isEdit?a.start_time:null),
       notes:notes.value.trim()||null, updated_at:new Date().toISOString() };
@@ -962,6 +999,9 @@ function assignForm(a={}){
       ? await sb.from("hh_assignments").update({...row,user_id:who[0]}).eq("id",a.id)
       : await sb.from("hh_assignments").insert(who.map(id=>({...row,user_id:id,truck:row.truck||drivers().find(d=>d.user_id===id)?.default_truck||null})));
     if(res.error) return toast(res.error.message);
+    await rememberJob(cj,{material:row.material,origin:row.origin,destination:row.destination,address:row.address,unit:row.unit});
+    // a new address typed for an existing job is saved to that job too
+    if(row.address){ const j=jobsFor(cj.customer).find(j=>j.name===cj.job); if(j&&!j.address){ await sb.from("hh_jobs").update({address:row.address}).eq("id",j.id); await loadCustomers(); } }
     toast(isEdit?"Assignment updated":"Assigned to "+who.length+" driver"+(who.length>1?"s":"")); AS.date=row.work_date; loadAssign();
   };
   $app().replaceChildren(h("div",{class:"card"},
@@ -972,6 +1012,7 @@ function assignForm(a={}){
     picker,
     h("label",{},"Material"),material,
     h("div",{class:"row",style:"margin-top:8px"},origin,dest),
+    h("label",{},"Job address"),addr,
     h("div",{class:"row",style:"margin-top:8px"},loads,unit),
     h("label",{},"Start time"),start,
     h("label",{},"Notes"),notes,
@@ -986,10 +1027,12 @@ function renderCustomers(){
     const n=h("input",{placeholder:"Job name",value:j.name||""}), m=h("input",{placeholder:"Material",value:j.material||""});
     const o=h("input",{placeholder:"Load at",value:j.origin||""}), d=h("input",{placeholder:"Dump at",value:j.destination||""});
     const u=h("select",{},LOAD_UNITS.map(x=>h("option",{value:x,selected:(j.unit||"tons")===x},x)));
+    const ad=h("input",{placeholder:"Job address (for driver directions)",value:j.address||"",autocomplete:"street-address"});
     return h("div",{class:"item"},h("div",{class:"body"},n,h("div",{class:"row",style:"margin-top:6px"},m,u),h("div",{class:"row",style:"margin-top:6px"},o,d),
+      h("div",{style:"margin-top:6px"},ad),
       h("div",{style:"display:flex;gap:6px;margin-top:6px"},
         h("button",{class:"btn small",onclick:async()=>{ if(!n.value.trim()) return toast("Job name required");
-          const row={customer_id:c.id,name:n.value.trim(),material:m.value.trim()||null,origin:o.value.trim()||null,destination:d.value.trim()||null,unit:u.value,active:true};
+          const row={customer_id:c.id,name:n.value.trim(),material:m.value.trim()||null,origin:o.value.trim()||null,destination:d.value.trim()||null,address:ad.value.trim()||null,unit:u.value,active:true};
           const r=j.id?await sb.from("hh_jobs").update(row).eq("id",j.id):await sb.from("hh_jobs").insert(row);
           if(r.error) return toast(r.error.message); await loadCustomers(); toast("Saved"); renderCustomers(); }},j.id?"Save":"Add job"),
         j.id?h("button",{class:"btn alt small",onclick:async()=>{ if(!confirm("Remove job "+j.name+"?")) return; await sb.from("hh_jobs").update({active:false}).eq("id",j.id); await loadCustomers(); renderCustomers(); }},"Remove"):null)));
@@ -1608,6 +1651,7 @@ async function saveInvoice(){
     if(!res.error) await setSetting("next_invoice_number",next+1);
   }
   if(res.error) return toast(res.error.message);
+  await rememberJob({customer:B.customer,job:B.job});
   toast("Invoice #"+res.data.invoice_number+" saved");
   showInvoice(res.data, B.terms);
 }
