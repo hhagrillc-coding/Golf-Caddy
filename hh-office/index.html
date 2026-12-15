@@ -1087,7 +1087,7 @@ function renderCustomers(){
 /* ---------- message board (office posts, drivers read) ---------- */
 async function loadBoardData(){
   const [m,r]=await Promise.all([
-    sb.from("hh_messages").select("*").order("pinned",{ascending:false}).order("created_at",{ascending:false}).limit(100),
+    sb.from("hh_messages").select("*").order("created_at",{ascending:false}).limit(100),
     sb.from("hh_message_reads").select("message_id,user_id,read_at")]);
   S.messages=m.data||[]; S.reads=r.data||[];
 }
@@ -1130,7 +1130,7 @@ function editMessage(m, card){
     toast(fresh.checked?"Updated – drivers will see it as new":"Message updated"); loadBoard(); }},"Save");
   card.replaceChildren(
     h("div",{class:"t"},"Edit message"),body,
-    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin to top"),
+    h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin (keeps a 📌 on it)"),
     h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},urg,"Mark urgent"),
     h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},fresh,"Show as new to drivers again"),
     h("div",{style:"display:flex;gap:6px;margin-top:8px"},save,h("button",{class:"btn alt small",onclick:loadBoard},"Cancel")));
@@ -1164,7 +1164,7 @@ async function loadBoard(){
     toast("Posted to all drivers"); loadBoard(); }},"Post to all drivers");
   $app().replaceChildren(
     h("div",{class:"card"},h("h2",{},"📣 Post to drivers"),body,
-      h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin to top"),
+      h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400"},pin,"Pin (keeps a 📌 on it)"),
       h("label",{style:"display:flex;gap:8px;align-items:center;font-weight:400;margin-top:0"},urg,"Mark urgent (shows red)"),
       post,h("p",{class:"muted"},"Drivers can read but not reply. They'll see a banner when they open the app.")),
     S.messages.map(m=>{
