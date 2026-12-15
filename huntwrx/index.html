@@ -772,7 +772,10 @@ const USGS = 'https://basemap.nationalmap.gov/arcgis/rest/services/';
 const LAYERS = [
   {id:'sat',  name:'Satellite',          note:'Esri · sharpest in most places', layer:L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Imagery © Esri'})},
   {id:'naip', name:'Aerial (USGS)',       note:'US farm aerial survey · free',  layer:L.tileLayer(USGS + 'USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'})},
-  {id:'naipt',name:'Aerial + topo lines', note:'USGS · roads, contours, creeks', layer:L.tileLayer(USGS + 'USGSImageryTopo/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'})},
+  {id:'naipt',name:'Aerial + creeks',     note:'USGS photos with creeks and water', layer:L.layerGroup([
+      L.tileLayer(USGS + 'USGSImageryOnly/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'}),
+      L.tileLayer(USGS + 'USGSHydroCached/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, opacity:.9})])},
+  {id:'usgstopo',name:'USGS Topo',         note:'Government topo · contours, roads', layer:L.tileLayer(USGS + 'USGSTopo/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, maxNativeZoom:16, attribution:'USGS The National Map'})},
   {id:'topo', name:'Topo',               note:'OpenTopoMap · contours',        layer:L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, attribution:'© OpenTopoMap, © OpenStreetMap'})}
 ];
 let baseId = store.get('hw_base', store.get('hw_sat', true) === false ? 'topo' : 'sat');
@@ -1720,7 +1723,7 @@ window.addEventListener('keydown', e => {
 });
 
 // ---------- auto-update: fetch the newest page and reload if it changed ----------
-const APP_VERSION = '202612131445';
+const APP_VERSION = '202612141834';
 async function checkUpdate(){
   try {
     const r = await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'});
