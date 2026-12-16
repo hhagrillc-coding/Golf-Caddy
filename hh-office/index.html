@@ -1186,13 +1186,88 @@ async function loadHistory(){
   $app().replaceChildren(h("div",{class:"card center muted"},h("span",{class:"spin"})," Loading…"));
   const { data } = await sb.from("hh_shifts").select("id,work_date,truck,start_time,end_time,haul_log,submitted_at,approved_at").eq("user_id",S.user.id).order("work_date",{ascending:false}).limit(60);
   const rows=(data||[]);
-  $app().replaceChildren(h("div",{class:"card"},h("h2",{},"My days"),
+  const ps=payWeekStart(todayStr()), pe=addDays(ps,6);
+  const t=payTotals(rows.filter(r=>r.work_date>=ps&&r.work_date<=pe));
+  const lp=addDays(ps,-7), lt=payTotals(rows.filter(r=>r.work_date>=lp&&r.work_date<ps));
+  $app().replaceChildren(
+    h("div",{class:"card"},h("h2",{},"⏱ My hours this pay week"),
+      h("div",{class:"muted"},fmtDate(ps)+" – "+fmtDate(pe)+" (Fri–Thu)"),
+      h("div",{class:"stats"},
+        h("div",{class:"stat"},h("b",{},hrs(t.total)),h("small",{},"Total")),
+        h("div",{class:"stat"},h("b",{style:"color:var(--green2)"},hrs(t.approved)),h("small",{},"Approved")),
+        h("div",{class:"stat"},h("b",{},hrs(t.submitted+t.progress)),h("small",{},"Pending"))),
+      h("div",{class:"muted"},"Last pay week: "+hrs(lt.total)+" hrs ("+hrs(lt.approved)+" approved)")),
+    h("div",{class:"card"},h("h2",{},"My days"),
     rows.length?rows.map(r=>h("div",{class:"dayrow",onclick:()=>{ S.date=r.work_date; go("today"); }},
       h("div",{},h("div",{class:"t"},fmtDate(r.work_date)),h("div",{class:"muted"},[r.truck, fmtTime(r.start_time)+"–"+fmtTime(r.end_time)].filter(Boolean).join(" · "))),
-      h("div",{},r.approved_at?h("span",{class:"pill"},"✅ approved"):r.submitted_at?h("span",{class:"pill"},"✔ submitted"):h("span",{class:"pill amber"},"not submitted"))
+      h("div",{style:"text-align:right"},r.approved_at?h("span",{class:"pill"},"✅ approved"):r.submitted_at?h("span",{class:"pill"},"✔ submitted"):h("span",{class:"pill amber"},"not submitted"),
+        r.start_time&&r.end_time?h("div",{class:"muted"},hrs(shiftHours(r))+" hrs"):null)
     )):h("p",{class:"muted"},"No days logged yet.")));
 }
 
+/* ---------- pay week hours (Friday–Thursday) ---------- */
+function payWeekStart(d){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd); dt.setDate(dt.getDate()-((dt.getDay()-5+7)%7)); return dt.toLocaleDateString("en-CA"); }
+function shiftHours(s){ return s.start_time&&s.end_time ? Math.max(0,(new Date(s.end_time)-new Date(s.start_time))/36e5) : 0; }
+function hrs(v){ return (Math.round(v*100)/100).toLocaleString("en-US",{maximumFractionDigits:2}); }
+function payTotals(shifts){
+  const t={approved:0,submitted:0,progress:0,days:0,open:0};
+  for(const s of shifts){ const x=shiftHours(s); t.days++;
+    if(!s.end_time&&s.start_time) t.open++;
+    if(s.approved_at) t.approved+=x; else if(s.submitted_at) t.submitted+=x; else t.progress+=x; }
+  t.total=t.approved+t.submitted+t.progress; return t;
+}
+async function loadPayWeek(){
+  S.payStart ??= payWeekStart(todayStr());
+  const ps=S.payStart, pe=addDays(ps,6);
+  const { data } = await sb.from("hh_shifts").select("id,user_id,work_date,truck,start_time,end_time,submitted_at,approved_at").gte("work_date",ps).lte("work_date",pe).order("work_date");
+  S.pay={ ps, pe, shifts:data||[] };
+}
+function payWeekCard(){
+  const P=S.pay; if(!P) return null;
+  const drv=(S.members||[]).filter(m=>m.role==="driver"&&(m.approved||P.shifts.some(s=>s.user_id===m.user_id)));
+  const isCur=P.ps===payWeekStart(todayStr());
+  const all=payTotals(P.shifts);
+  const days=[...Array(7)].map((_,i)=>addDays(P.ps,i));
+  const detail=h("div",{class:"hide"});
+  const rowFor=d=>{
+    const mine=P.shifts.filter(s=>s.user_id===d.user_id), t=payTotals(mine);
+    return h("tr",{style:"cursor:pointer",onclick:()=>{
+        detail.classList.remove("hide");
+        detail.replaceChildren(h("h3",{},d.display_name+" – by day"),
+          h("table",{},h("tbody",{},days.map(day=>{ const ds=mine.filter(s=>s.work_date===day);
+            const x=ds.reduce((a,s)=>a+shiftHours(s),0);
+            const st=ds.length?(ds.every(s=>s.approved_at)?"✅":ds.some(s=>s.submitted_at)?"✔":(ds.some(s=>s.start_time&&!s.end_time)?"⏳ no end":"…")):"";
+            return h("tr",{},h("td",{},fmtDate(day)),h("td",{class:"muted"},ds.map(s=>fmtTime(s.start_time)+"–"+fmtTime(s.end_time)).join(", ")),h("td",{class:"n"},ds.length?hrs(x):"—"),h("td",{},st)); }))));
+        detail.scrollIntoView({behavior:"smooth",block:"nearest"}); }},
+      h("td",{},h("b",{},d.display_name.split(" ")[0]),t.open?h("div",{class:"muted"},"⏳ "+t.open+" open"):null),
+      h("td",{class:"n"},h("b",{},hrs(t.total))),
+      h("td",{class:"n",style:"color:var(--green2)"},hrs(t.approved)),
+      h("td",{class:"n"},hrs(t.submitted)),
+      h("td",{class:"n",style:"color:#8a5a00"},hrs(t.progress)));
+  };
+  return h("div",{class:"card"},
+    h("h2",{},"⏱ Driver hours – pay week"),
+    h("div",{class:"row",style:"align-items:center"},
+      h("button",{class:"btn alt small",style:"flex:none",onclick:async()=>{ S.payStart=addDays(P.ps,-7); await loadPayWeek(); renderOffice(); }},"◀"),
+      h("div",{class:"center"},h("b",{},fmtDate(P.ps)+" – "+fmtDate(P.pe)),h("div",{class:"muted"},isCur?"This pay week (Fri–Thu)":"Fri–Thu")),
+      h("button",{class:"btn alt small",style:"flex:none",disabled:isCur,onclick:async()=>{ S.payStart=addDays(P.ps,7); await loadPayWeek(); renderOffice(); }},"▶")),
+    h("div",{class:"stats"},
+      h("div",{class:"stat"},h("b",{},hrs(all.total)),h("small",{},"Total hrs")),
+      h("div",{class:"stat"},h("b",{style:"color:var(--green2)"},hrs(all.approved)),h("small",{},"Approved")),
+      h("div",{class:"stat"},h("b",{},hrs(all.submitted+all.progress)),h("small",{},"Not approved"))),
+    drv.length?h("table",{},
+      h("thead",{},h("tr",{},h("th",{},"Driver"),h("th",{class:"n"},"Total"),h("th",{class:"n"},"Appr."),h("th",{class:"n"},"Subm."),h("th",{class:"n"},"Open"))),
+      h("tbody",{},drv.map(rowFor))):h("p",{class:"muted"},"No drivers yet."),
+    h("p",{class:"muted"},"Appr. = you approved · Subm. = driver submitted, waiting on you · Open = entered, not submitted yet. Tap a driver for each day."),
+    detail,
+    h("button",{class:"btn alt",onclick:()=>{
+      const rows=[["Pay week","Driver","Date","Truck","Start","End","Hours","Status"]];
+      for(const d of drv) for(const s of P.shifts.filter(s=>s.user_id===d.user_id))
+        rows.push([fmtDate(P.ps)+" – "+fmtDate(P.pe),d.display_name,s.work_date,s.truck||"",fmtTime(s.start_time),fmtTime(s.end_time),Math.round(shiftHours(s)*100)/100,s.approved_at?"Approved":s.submitted_at?"Submitted":"Open"]);
+      for(const d of drv){ const t=payTotals(P.shifts.filter(s=>s.user_id===d.user_id)); rows.push(["",d.display_name+" TOTAL","","","","",Math.round(t.total*100)/100,"Approved "+hrs(t.approved)]); }
+      download(`HH-Agri-hours-${P.ps}.csv`, rows, "Driver hours – pay week "+fmtDate(P.ps)+" – "+fmtDate(P.pe));
+    }},"📄 Hours report"));
+}
 /* ---------- office (admin) ---------- */
 function weekStart(d){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd); const dow=(dt.getDay()+6)%7; dt.setDate(dt.getDate()-dow); return dt.toLocaleDateString("en-CA"); }
 function addDays(d,n){ const [y,m,dd]=d.split("-").map(Number); const dt=new Date(y,m-1,dd+n); return dt.toLocaleDateString("en-CA"); }
@@ -1205,6 +1280,7 @@ async function loadOffice(){
     sb.from("hh_uploads").select("*").gte("work_date",ws).lte("work_date",we).order("created_at")
   ]);
   S.office={ ws, we, shifts:sh.data||[], uploads:up.data||[] };
+  await loadPayWeek();
   renderOffice();
 }
 function renderOffice(){
@@ -1221,6 +1297,7 @@ function renderOffice(){
 
   $app().replaceChildren(
     pending.length?h("div",{class:"card"},h("h2",{},"Drivers waiting for approval"),pending.map(p=>approveRow(p))):null,
+    payWeekCard(),
     h("div",{class:"card"},
       h("div",{class:"row",style:"align-items:center"},
         h("button",{class:"btn alt small",style:"flex:none",onclick:()=>{ S.adminDate=addDays(O.ws,-7); loadOffice(); }},"◀"),
